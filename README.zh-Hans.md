@@ -18,6 +18,19 @@
 | **IPv6** | SLAAC 客户端 | 完整支持（odhcp6c + odhcpd） |
 | **Mesh（802.11s）** | ✅ 有 + usteer | ❌ 无 |
 | **LuCI 界面** | 精简版 | 完整版 |
+| **Tailscale** | ✅ 内置 | ✅ 内置 |
+
+### 使用 Tailscale
+
+两个固件版本都已内置 Tailscale。通过 SSH 登录设备后运行：
+
+```bash
+/etc/init.d/tailscale enable
+/etc/init.d/tailscale start
+tailscale up
+```
+
+按照终端输出的登录链接完成设备认证即可。
 
 ## 硬件规格
 

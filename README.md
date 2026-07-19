@@ -18,6 +18,19 @@ OpenWrt firmware with Wi-Fi support for CMCC PZ-L8 router, available in two vari
 | **IPv6** | SLAAC client | Full (odhcp6c + odhcpd) |
 | **Mesh (802.11s)** | ✅ Yes + usteer | ❌ No |
 | **LuCI** | Minimal | Full |
+| **Tailscale** | ✅ Built in | ✅ Built in |
+
+### Using Tailscale
+
+Tailscale is built into both firmware variants. Log in to the device over SSH and run:
+
+```bash
+/etc/init.d/tailscale enable
+/etc/init.d/tailscale start
+tailscale up
+```
+
+Open the login URL printed by the command to authenticate the device.
 
 ## Hardware Specifications
 
