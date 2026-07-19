@@ -3,7 +3,7 @@
 # Jobs:
 #   check   - Gate: deduplicate push/PR, search trusted default-branch artifacts
 #   build   - Run build only when no existing artifact found
-#   release - Create GitHub release with tagged artifacts (manual only)
+#   release - Create a GitHub release for successful default-branch builds
 #
 # Artifact-based caching:
 #   - Build artifacts are uploaded with name "firmware-<build signature>"
@@ -390,8 +390,11 @@ jobs:
     if: >-
       always() &&
       needs.check.outputs.skip-all != 'true' &&
-      inputs.release_tag != '' &&
-      (needs.build.result == 'success' || needs.check.outputs.skip-build == 'true')
+      (needs.build.result == 'success' || needs.check.outputs.skip-build == 'true') &&
+      (
+        (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+        (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+      )
     runs-on: ubuntu-22.04
 
     permissions:
@@ -409,6 +412,21 @@ jobs:
         with:
           name: firmware-${{ needs.check.outputs.build-key }}
           path: artifacts/
+
+      - name: Set release metadata
+        id: release_meta
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [ -n "$REQUESTED_TAG" ]; then
+            TAG="$REQUESTED_TAG"
+            NAME="OpenWrt PZ-L8 $REQUESTED_TAG"
+          else
+            TAG="snapshot-${GITHUB_RUN_NUMBER}"
+            NAME="OpenWrt PZ-L8 Snapshot #${GITHUB_RUN_NUMBER}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
       - name: Prepare release files
         run: |
@@ -428,13 +446,19 @@ jobs:
           done
 
           cd release
-          sha256sum * > sha256sums
+          mapfile -t RELEASE_FILES < <(find . -maxdepth 1 -type f ! -name sha256sums -printf '%f\n' | sort)
+          if [ "${#RELEASE_FILES[@]}" -eq 0 ]; then
+            echo "::error::No firmware files were prepared for release"
+            exit 1
+          fi
+          sha256sum "${RELEASE_FILES[@]}" > sha256sums
           ls -la
 
       - name: Create release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          tag_name: ${{ inputs.release_tag }}
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: ${{ steps.release_meta.outputs.name }}
           files: release/*
           body_path: .github/release-notes.md
         env:

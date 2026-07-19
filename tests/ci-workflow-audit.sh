@@ -15,6 +15,10 @@ fi
 
 grep -q '^permissions:$' "$WORKFLOW"
 grep -q "needs.build.result == 'success'" "$WORKFLOW"
+grep -Fq "github.event_name == 'push'" "$WORKFLOW"
+grep -Fq "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" "$WORKFLOW"
+grep -Fq 'id: release_meta' "$WORKFLOW"
+grep -Fq 'tag_name: ${{ steps.release_meta.outputs.tag }}' "$WORKFLOW"
 grep -q "'.github/workflows/build.yml'" "$WORKFLOW"
 grep -q 'git ls-files -s -z' "$WORKFLOW"
 test "$(grep -c 'persist-credentials: false' "$WORKFLOW")" = 3
