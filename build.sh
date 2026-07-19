@@ -33,7 +33,6 @@ PROJECT_ROOT="$SCRIPT_DIR"
 # ── Configuration (must match .github/workflows/build.yml) ──────────────
 TARGET="qualcommax"
 SUBTARGET="ipq50xx"
-DEVICE="cmcc_pz-l8"
 
 # Auto-discover variants: scan variants/*/build.config
 # Directory name = variant name. No hardcoded list needed.
@@ -53,6 +52,11 @@ BDF_COMMIT="f7ad5fee1924efdb5d8b2d1bf95bd3867d22e701"
 OPENWRT_REPO="https://github.com/openwrt/openwrt.git"
 OPENWRT_BRANCH="main"
 OPENWRT_SHA="a5c5ca0666533a0af027e73f80fbc94f21be54c3"
+PACKAGES_FEED_SHA="a9f0e9fae4c33094a51a190ff06f6ea26acfbd92"
+LUCI_FEED_SHA="25b3d5b9908687dceabe7804b4003ce345323ced"
+ROUTING_FEED_SHA="c7872431105f69894201dc522b7560e47d1e8ba9"
+TELEPHONY_FEED_SHA="5d68d53c160a325ea9d03fce393e051573bcc736"
+VIDEO_FEED_SHA="a951381b6c58b9b1eb087f09c9a20cff4ffe8063"
 
 # ── Defaults ─────────────────────────────────────────────────────────────
 VARIANTS="${DEFAULT_VARIANTS}"
@@ -274,7 +278,7 @@ prepare_openwrt() {
         cd "$PROJECT_ROOT"
         # Preserve caches across openwrt clone. prepare_openwrt does 'rm -rf
         # openwrt' below, which would delete these caches. We back them up to
-        # /tmp and restore after clone.
+        # a private temporary directory and restore after clone.
         # - openwrt/dl: source tarballs (actions/cache "Cache dl")
         # - openwrt/.ccache: compiler cache (actions/cache "Cache ccache",
         #   CCACHE_DIR is set to $(TOPDIR)/.ccache by OpenWrt rules.mk:354)
@@ -283,17 +287,31 @@ prepare_openwrt() {
         #   Both are needed together: _installed stamp (in staging_dir) depends
         #   on _built stamp (in build_dir). Without build_dir stamps, make
         #   re-runs prepare→configure→compile→install from scratch.
-        [ -d openwrt/dl ] && mv openwrt/dl /tmp/openwrt-dl-backup
-        [ -d openwrt/.ccache ] && mv openwrt/.ccache /tmp/openwrt-ccache-backup
-        [ -d openwrt/staging_dir/host ] && mv openwrt/staging_dir/host /tmp/openwrt-staging-host-backup
-        [ -d openwrt/build_dir/host ] && mv openwrt/build_dir/host /tmp/openwrt-build-host-backup
+        # - staging_dir/toolchain-* + build_dir/toolchain-*: installed target
+        #   compiler and its matching build stamps.
+        CACHE_BACKUP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/openwrt-cache-backup.XXXXXX")"
+        [ -d openwrt/dl ] && mv openwrt/dl "$CACHE_BACKUP_DIR/dl"
+        [ -d openwrt/.ccache ] && mv openwrt/.ccache "$CACHE_BACKUP_DIR/ccache"
+        [ -d openwrt/staging_dir/host ] && mv openwrt/staging_dir/host "$CACHE_BACKUP_DIR/staging-host"
+        [ -d openwrt/build_dir/host ] && mv openwrt/build_dir/host "$CACHE_BACKUP_DIR/build-host"
+        if compgen -G 'openwrt/staging_dir/toolchain-*' >/dev/null; then
+            mkdir -p "$CACHE_BACKUP_DIR/staging-toolchains"
+            mv openwrt/staging_dir/toolchain-* "$CACHE_BACKUP_DIR/staging-toolchains/"
+        fi
+        if compgen -G 'openwrt/build_dir/toolchain-*' >/dev/null; then
+            mkdir -p "$CACHE_BACKUP_DIR/build-toolchains"
+            mv openwrt/build_dir/toolchain-* "$CACHE_BACKUP_DIR/build-toolchains/"
+        fi
         rm -rf openwrt
         # Full clone (no --depth) so merge-base works for three-dot PR diff
         git clone -b "$OPENWRT_BRANCH" "$OPENWRT_REPO" openwrt
-        [ -d /tmp/openwrt-dl-backup ] && mv /tmp/openwrt-dl-backup openwrt/dl
-        [ -d /tmp/openwrt-ccache-backup ] && mv /tmp/openwrt-ccache-backup openwrt/.ccache
-        [ -d /tmp/openwrt-staging-host-backup ] && mkdir -p openwrt/staging_dir && mv /tmp/openwrt-staging-host-backup openwrt/staging_dir/host
-        [ -d /tmp/openwrt-build-host-backup ] && mkdir -p openwrt/build_dir && mv /tmp/openwrt-build-host-backup openwrt/build_dir/host
+        [ -d "$CACHE_BACKUP_DIR/dl" ] && mv "$CACHE_BACKUP_DIR/dl" openwrt/dl
+        [ -d "$CACHE_BACKUP_DIR/ccache" ] && mv "$CACHE_BACKUP_DIR/ccache" openwrt/.ccache
+        [ -d "$CACHE_BACKUP_DIR/staging-host" ] && mkdir -p openwrt/staging_dir && mv "$CACHE_BACKUP_DIR/staging-host" openwrt/staging_dir/host
+        [ -d "$CACHE_BACKUP_DIR/build-host" ] && mkdir -p openwrt/build_dir && mv "$CACHE_BACKUP_DIR/build-host" openwrt/build_dir/host
+        [ -d "$CACHE_BACKUP_DIR/staging-toolchains" ] && mkdir -p openwrt/staging_dir && mv "$CACHE_BACKUP_DIR/staging-toolchains"/* openwrt/staging_dir/
+        [ -d "$CACHE_BACKUP_DIR/build-toolchains" ] && mkdir -p openwrt/build_dir && mv "$CACHE_BACKUP_DIR/build-toolchains"/* openwrt/build_dir/
+        rm -rf "$CACHE_BACKUP_DIR"
         cd openwrt
         OPENWRT_DIR="$(pwd)"
     fi
@@ -303,7 +321,7 @@ prepare_openwrt() {
     git fetch origin "$OPENWRT_SHA"
     git checkout "$OPENWRT_SHA"
 
-    # Normalize mtime of tools/ directory to make find_md5 hash deterministic.
+    # Normalize mtime of tools/ and toolchain/ to make find_md5 hashes deterministic.
     # OpenWrt's host-build.mk uses find_md5 (which includes file mtime via
     # printf '%T@') to compute .prepared stamp filenames. After git clone +
     # checkout, all files have current mtime → hash differs from cached
@@ -311,9 +329,9 @@ prepare_openwrt() {
     # scratch (~17 min wasted).
     # Setting mtime to a fixed date makes the hash deterministic across builds,
     # so cached stamps are recognized and tools/compile is skipped.
-    # Only touch tools/ (not the entire tree) to avoid side effects on other
+    # Only touch build-system inputs (not the entire tree) to avoid side effects on other
     # build components.
-    find tools -type f -exec touch -d '2020-01-01 00:00:00' {} +
+    find tools toolchain -type f -exec touch -d '2020-01-01 00:00:00' {} +
 }
 
 merge_pr_21495() {
@@ -335,7 +353,7 @@ merge_pr_21495() {
     # no MAC patch). We apply our own caldata patch (patches/openwrt/001-pz-l8-caldata.patch)
     # afterwards which inserts cmcc,pz-l8 case blocks with full MAC patch.
     # This decouples our caldata handling from PR's writing style.
-    if ! git diff "origin/$OPENWRT_BRANCH"..."$PR_21495_SHA" \
+    if ! git diff "origin/$OPENWRT_BRANCH...$PR_21495_SHA" \
             | git apply --3way \
                 --exclude='target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata'; then
         echo "::warning::git apply encountered conflicts."
@@ -414,79 +432,92 @@ download_bdf_files() {
     mkdir -p files/lib/firmware/ath11k/IPQ5018/hw1.0
     mkdir -p files/lib/firmware/ath11k/QCN6122/hw1.0
 
-    curl -L -o files/lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin \
+    curl --fail --location --retry 5 --retry-delay 5 --retry-connrefused \
+        -o files/lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin \
         "https://github.com/openwrt/firmware_qca-wireless/raw/${BDF_COMMIT}/board-cmcc_pz-l8.ipq5018"
-    curl -L -o files/lib/firmware/ath11k/QCN6122/hw1.0/board-2.bin \
+    curl --fail --location --retry 5 --retry-delay 5 --retry-connrefused \
+        -o files/lib/firmware/ath11k/QCN6122/hw1.0/board-2.bin \
         "https://github.com/openwrt/firmware_qca-wireless/raw/${BDF_COMMIT}/board-cmcc_pz-l8.qcn6122"
+
+    verify_sha256 files/lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin 0e9f2cd9fafbd3acde3422b20a3df87c4ad51ca113789a92ab6075651bc46155
+    verify_sha256 files/lib/firmware/ath11k/QCN6122/hw1.0/board-2.bin 40e1d6fff8844d22a0d471dff4fe24144a709e40eac485e7fc55f8279c304b75
 
     echo "=== BDF files ==="
     ls -la files/lib/firmware/ath11k/IPQ5018/hw1.0/
     ls -la files/lib/firmware/ath11k/QCN6122/hw1.0/
 }
 
+verify_sha256() {
+    local file="$1" expected="$2" actual
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual="$(sha256sum "$file" | awk '{print $1}')"
+    else
+        actual="$(shasum -a 256 "$file" | awk '{print $1}')"
+    fi
+    if [ "$actual" != "$expected" ]; then
+        echo "::error::SHA-256 mismatch for $file"
+        return 1
+    fi
+}
+
+pin_feed() {
+    local name="$1" revision="$2"
+    git -C "feeds/$name" fetch origin "$revision"
+    git -C "feeds/$name" checkout --detach "$revision"
+}
+
 update_feeds() {
     echo ""
     echo "=== Updating feeds ==="
     ./scripts/feeds update -a
+    pin_feed packages "$PACKAGES_FEED_SHA"
+    pin_feed luci "$LUCI_FEED_SHA"
+    pin_feed routing "$ROUTING_FEED_SHA"
+    pin_feed telephony "$TELEPHONY_FEED_SHA"
+    pin_feed video "$VIDEO_FEED_SHA"
+    ./scripts/feeds update -i -a
     ./scripts/feeds install -a
 }
 
-download_toolchain() {
-    echo ""
-    echo "=== Trying precompiled toolchain ==="
-    TOOLCHAIN_URL="https://downloads.openwrt.org/snapshots/targets/${TARGET}/${SUBTARGET}/"
-    TOOLCHAIN_FILE=$(curl -sL "$TOOLCHAIN_URL" 2>/dev/null | grep -oP 'openwrt-toolchain[^"]+tar\.zst' | head -1)
+collect_artifacts() {
+    local variant="$1" artifact_dir="$2" output_dir image
+    local factory_found=false sysupgrade_found=false initramfs_found=false
+    output_dir="bin/targets/${TARGET}/${SUBTARGET}"
+    mkdir -p "$artifact_dir"
 
-    if [ -z "$TOOLCHAIN_FILE" ]; then
-        echo "No precompiled toolchain found, will compile from source"
-        return
-    fi
+    for image in "$output_dir"/*factory*.ubi; do
+        [ -f "$image" ] || continue
+        cp -v "$image" "$artifact_dir/"
+        factory_found=true
+    done
+    for image in "$output_dir"/*sysupgrade*.bin; do
+        [ -f "$image" ] || continue
+        cp -v "$image" "$artifact_dir/"
+        sysupgrade_found=true
+    done
+    for image in "$output_dir"/*initramfs*.itb; do
+        [ -f "$image" ] || continue
+        cp -v "$image" "$artifact_dir/"
+        initramfs_found=true
+    done
 
-    echo "Downloading $TOOLCHAIN_FILE ..."
-    # Use HTTP/1.1 to avoid HTTP/2 PROTOCOL_ERROR on flaky runner networks.
-    # Retry up to 5 times with 5s delay to ride out transient failures
-    # (downloads.openwrt.org occasionally drops connections mid-stream).
-    if curl -LO --http1.1 --retry 5 --retry-delay 5 --retry-connrefused \
-            "${TOOLCHAIN_URL}${TOOLCHAIN_FILE}"; then
-        echo "Extracting $TOOLCHAIN_FILE ..."
-        # Extract to a temporary directory to avoid polluting the source tree
-        TMPDIR_TOOLCHAIN="$(mktemp -d)"
-        if zstd -d "$TOOLCHAIN_FILE" -o "$TMPDIR_TOOLCHAIN/toolchain.tar" && \
-           tar -xf "$TMPDIR_TOOLCHAIN/toolchain.tar" -C "$TMPDIR_TOOLCHAIN"; then
-            rm -f "$TOOLCHAIN_FILE" "$TMPDIR_TOOLCHAIN/toolchain.tar"
-            # Find the toolchain directory: try both structures
-            # Structure A: openwrt-toolchain-*/toolchain-* (OpenWrt toolchain tar)
-            # Structure B: openwrt-toolchain-*/staging_dir/toolchain-*
-            # Structure C: (flat, no wrapper) staging_dir/toolchain-*
-            TOOLCHAIN_SRC=""
-            WRAPPER=$(find "$TMPDIR_TOOLCHAIN" -maxdepth 1 -type d -name "openwrt-toolchain-*" | head -1)
-            SEARCH_ROOT="${WRAPPER:-$TMPDIR_TOOLCHAIN}"
-            TOOLCHAIN_SRC=$(find "$SEARCH_ROOT" -maxdepth 2 -type d -name "toolchain-aarch64_*" | head -1)
-            if [ -z "$TOOLCHAIN_SRC" ]; then
-                TOOLCHAIN_SRC=$(find "$SEARCH_ROOT" -maxdepth 3 -type d -path "*/staging_dir/toolchain-*" | head -1)
-            fi
-            if [ -n "$TOOLCHAIN_SRC" ]; then
-                TOOLCHAIN_NAME=$(basename "$TOOLCHAIN_SRC")
-                echo "=== Installing precompiled toolchain ($TOOLCHAIN_NAME) to staging_dir/ ==="
-                cp -a "$TOOLCHAIN_SRC" staging_dir/
-                echo "=== Precompiled toolchain installed ==="
-            else
-                echo "::warning::No toolchain found in extracted archive, will compile from source"
-                echo "Top-level contents:"
-                ls "$SEARCH_ROOT/" | head -10
-            fi
-            rm -rf "$TMPDIR_TOOLCHAIN"
-        else
-            echo "Failed to extract toolchain, will compile from source"
-            rm -f "$TOOLCHAIN_FILE" "$TMPDIR_TOOLCHAIN/toolchain.tar"
-            rm -rf "$TMPDIR_TOOLCHAIN"
-        fi
-    else
-        echo "Failed to download toolchain, will compile from source"
+    if [ "$factory_found" != true ] || [ "$sysupgrade_found" != true ] || [ "$initramfs_found" != true ]; then
+        echo "::error::Missing firmware image for $variant (factory=$factory_found, sysupgrade=$sysupgrade_found, initramfs=$initramfs_found)"
+        return 1
     fi
 }
 
+reset_variant_outputs() {
+    local artifact_dir="$1" output_dir
+    output_dir="bin/targets/${TARGET}/${SUBTARGET}"
+    mkdir -p "$artifact_dir" "$output_dir"
+    rm -f "$artifact_dir"/*
+    rm -f "$output_dir"/*factory*.ubi "$output_dir"/*sysupgrade*.bin "$output_dir"/*initramfs*.itb
+}
+
 build_variants() {
+    BUILD_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/openwrt-build.XXXXXX")"
+    trap 'rm -rf "$BUILD_TMP_DIR"' EXIT
     VARIANT_COUNT=$(echo "$VARIANTS" | wc -w)
     VARIANT_IDX=0
     BUILD_START=$(date +%s)
@@ -502,7 +533,7 @@ build_variants() {
 
         VARIANT_DIR="$PROJECT_ROOT/variants/$VARIANT"
         ARTIFACT_DIR="$PROJECT_ROOT/artifacts/$VARIANT"
-        mkdir -p "$ARTIFACT_DIR"
+        reset_variant_outputs "$ARTIFACT_DIR"
 
         # 1. Copy overlay files (clear previous variant's files first)
         rm -rf files/etc 2>/dev/null || true
@@ -537,7 +568,7 @@ build_variants() {
         # from other architectures (ARM/X86/PPC) that the aarch64 kernel
         # symbol table doesn't recognize - 945 false positives, all fatal
         # under KCONFIG_WERROR.
-        DEFCONFIG_LOG="/tmp/defconfig-$VARIANT.log"
+        DEFCONFIG_LOG="$BUILD_TMP_DIR/defconfig-$VARIANT.log"
         if ! env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
                 make defconfig 2>&1 | tee "$DEFCONFIG_LOG"; then
             echo ""
@@ -570,13 +601,14 @@ build_variants() {
         # Run defconfig a second time to ensure dependency convergence.
         # If the second run changes .config, that indicates unstable config
         # (dependency cycle or incomplete resolution) - treat as error.
-        cp .config /tmp/.config-first-pass
+        FIRST_PASS_CONFIG="$BUILD_TMP_DIR/config-first-pass-$VARIANT"
+        cp .config "$FIRST_PASS_CONFIG"
         env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
             make defconfig 2>&1 | tee "$DEFCONFIG_LOG"
-        if ! diff -q /tmp/.config-first-pass .config >/dev/null; then
+        if ! diff -q "$FIRST_PASS_CONFIG" .config >/dev/null; then
             echo "::error file=$VARIANT_DIR/build.config::defconfig did not converge (2nd run changed .config)"
             echo "This indicates unstable config - check for dependency conflicts."
-            diff /tmp/.config-first-pass .config | head -30
+            diff "$FIRST_PASS_CONFIG" .config | head -30
             exit 1
         fi
 
@@ -594,42 +626,13 @@ build_variants() {
         DL_SEC=$(( $(date +%s) - DL_START ))
         echo "--- Download completed in ${DL_SEC}s ---"
 
-        # 4. Build (skip toolchain/compile if precompiled toolchain is installed)
         BUILD_V_START=$(date +%s)
-        # Detect precompiled toolchain by checking for the actual gcc binary, not
-        # just the directory existence. OpenWrt's make system pre-creates
-        # staging_dir/toolchain-* as an empty stub during prereq, which would
-        # falsely pass a directory-only check and cause toolchain/compile to be
-        # skipped, leading to 'ccache: error: Could not find compiler' later.
-        PRECOMPILED_TC=""
-        for tc_dir in staging_dir/toolchain-aarch64_*; do
-            [ -d "$tc_dir" ] || continue
-            if [ -x "$tc_dir/bin/aarch64-openwrt-linux-musl-gcc" ]; then
-                PRECOMPILED_TC="$tc_dir"
-                break
-            fi
-        done
-        if [ -n "$PRECOMPILED_TC" ]; then
-            echo "=== Using precompiled toolchain ($(basename "$PRECOMPILED_TC")), skipping toolchain/compile ==="
-            # Build host tools (m4, bison, flex, etc.) required by kernel config
-            make tools/compile -j"$JOBS" V=w
-            make target/compile -j"$JOBS" V=w || make target/compile -j1 V=w || make target/compile -j1 V=s
-            # Pre-create buildinfo stubs (base-files needs them, normally from make prepare)
-            mkdir -p bin/targets/${TARGET}/${SUBTARGET}
-            touch bin/targets/${TARGET}/${SUBTARGET}/{config,feeds,version}.buildinfo
-            make package/compile -j"$JOBS" V=w || make package/compile -j1 V=w || make package/compile -j1 V=s
-            make package/install -j"$JOBS" V=w
-            make target/install -j"$JOBS" V=w
-        else
-            make -j"$JOBS" V=w || make -j1 V=w || make -j1 V=s
-        fi
+        make -j"$JOBS" V=w || make -j1 V=w || make -j1 V=s
         BUILD_V_SEC=$(( $(date +%s) - BUILD_V_START ))
         echo "--- Build completed in ${BUILD_V_SEC}s ---"
 
         # 5. Collect artifacts
-        cp -v bin/targets/${TARGET}/${SUBTARGET}/*factory*.ubi "$ARTIFACT_DIR/" 2>/dev/null || true
-        cp -v bin/targets/${TARGET}/${SUBTARGET}/*sysupgrade*.bin "$ARTIFACT_DIR/" 2>/dev/null || true
-        cp -v bin/targets/${TARGET}/${SUBTARGET}/*initramfs*.itb "$ARTIFACT_DIR/" 2>/dev/null || true
+        collect_artifacts "$VARIANT" "$ARTIFACT_DIR"
         echo "--- Artifacts for $VARIANT ---"
         ls -lh "$ARTIFACT_DIR/"
 
@@ -641,6 +644,8 @@ build_variants() {
     TOTAL_SEC=$(( $(date +%s) - BUILD_START ))
     echo ""
     echo "=== All variants completed in ${TOTAL_SEC}s ==="
+    rm -rf "$BUILD_TMP_DIR"
+    trap - EXIT
 }
 
 # ── Entry point ──────────────────────────────────────────────────────────
@@ -667,7 +672,6 @@ main() {
     download_bdf_files
     setup_ccache
     update_feeds
-    download_toolchain
     build_variants
 
     echo ""

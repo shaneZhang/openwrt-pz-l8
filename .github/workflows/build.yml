@@ -1,15 +1,15 @@
 # GitHub Actions workflow for building OpenWrt firmware for CMCC PZ-L8
 #
 # Jobs:
-#   check   - Gate: deduplicate push/PR, search existing artifact (cross-branch/PR)
+#   check   - Gate: deduplicate push/PR, search trusted default-branch artifacts
 #   build   - Run build only when no existing artifact found
 #   release - Create GitHub release with tagged artifacts (manual only)
 #
 # Artifact-based caching:
-#   - Build artifacts are uploaded with name "firmware-<hashFiles key>"
-#   - Check job searches artifacts by name via GitHub API (cross scope)
-#   - This allows PR builds to serve main and vice versa
-#   - ccache and dl caches still use actions/cache (build acceleration only)
+#   - Build artifacts are uploaded with name "firmware-<build signature>"
+#   - Check job reuses only successful same-repository default-branch artifacts
+#   - Pull requests may consume trusted artifacts but never publish cache hits for release
+#   - ccache, downloads, host tools, and source-built toolchain use actions/cache
 #
 # Trigger deduplication:
 #   - push: only branch pushes (tags excluded); skipped if an open PR exists for the branch
@@ -17,8 +17,8 @@
 #   - paths-ignore: doc/metadata-only changes don't trigger CI (no build impact)
 #   - concurrency group uses branch name as additional safety net
 #
-# Cache key is based on repo build files only (variants, patches, scripts, build.sh),
-# NOT on OpenWrt version or repo commit SHA. OpenWrt SHA is pinned in build.sh.
+# Cache key includes repo build files and this workflow. OpenWrt SHA is pinned
+# in build.sh, so changing it also changes the signature.
 # All variants are always built (no variant selection).
 
 name: Build OpenWrt for CMCC PZ-L8
@@ -58,7 +58,15 @@ concurrency:
 env:
   TARGET: qualcommax
   SUBTARGET: ipq50xx
-  DEVICE: cmcc_pz-l8
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   check:
@@ -72,19 +80,28 @@ jobs:
     steps:
       - name: Gate - deduplicate push/PR, skip drafts
         id: gate
+        env:
+          API_URL: ${{ github.api_url }}
+          BRANCH: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          REPOSITORY: ${{ github.repository }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
           SKIP=false
-          if [ "${{ github.event_name }}" = 'push' ]; then
+          if [ "$EVENT_NAME" = 'push' ]; then
             # Skip if an open PR exists for this branch (PR CI will cover it)
-            BRANCH="${GITHUB_REF_NAME}"
             # Fail-open: if the GitHub API call fails (rate limit, network, 5xx),
             # treat PR count as 0 so push CI still runs (worst case: redundant
             # run deduped by artifact cache). This avoids false-negative where
             # a push would have NO CI coverage due to a transient API error.
-            RESPONSE=$(curl -sf -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-              "${{ github.api_url }}/repos/${{ github.repository }}/pulls?head=${{ github.repository_owner }}:${BRANCH}&state=open" \
+            RESPONSE=$(curl -sfG -H "Authorization: Bearer $GH_TOKEN" \
+              --data-urlencode "head=$REPOSITORY_OWNER:$BRANCH" \
+              --data-urlencode 'state=open' \
+              "$API_URL/repos/$REPOSITORY/pulls" \
               2>/dev/null) || RESPONSE='[]'
-            PRS=$(echo "$RESPONSE" | jq 'length' 2>/dev/null || echo 0)
+            PRS=$(echo "$RESPONSE" | jq -er 'if type == "array" then length else error("expected array") end' 2>/dev/null) || PRS=0
             # Guard against non-numeric output (e.g. jq parse error returning null)
             if ! [[ "$PRS" =~ ^[0-9]+$ ]]; then
               echo "::warning::Gate API returned unparseable response, falling back to PRS=0 (fail-open)"
@@ -94,9 +111,9 @@ jobs:
               SKIP=true
               echo "::notice::Skipping push CI: $PRS open PR(s) for branch $BRANCH (PR CI will run instead)"
             fi
-          elif [ "${{ github.event_name }}" = 'pull_request' ]; then
+          elif [ "$EVENT_NAME" = 'pull_request' ]; then
             # Extra safety: skip draft PRs
-            if [ "${{ github.event.pull_request.draft }}" = 'true' ]; then
+            if [ "$IS_DRAFT" = 'true' ]; then
               SKIP=true
               echo "::notice::Skipping CI: draft PR"
             fi
@@ -105,7 +122,18 @@ jobs:
 
       - name: Checkout this repo
         if: steps.gate.outputs.skip != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Validate CI scripts
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          for script in build.sh tests/*.sh; do
+            bash -n "$script"
+          done
+          bash tests/ci-workflow-audit.sh
+          bash tests/build-artifacts.sh
 
       - name: Compute build signature
         if: steps.gate.outputs.skip != 'true'
@@ -116,19 +144,23 @@ jobs:
         # cache hits where a renamed file in variants/etc/ doesn't trigger a
         # rebuild despite the firmware rootfs content changing.
         #
-        # Using 'git ls-files | sort | xargs sha256sum | sha256sum' includes
-        # file paths (from sha256sum output format) AND content, so any path
-        # change correctly invalidates the cache.
+        # Hashing Git index records includes mode, blob ID, and NUL-delimited
+        # paths, so renames and whitespace-containing names are unambiguous.
         run: |
-          INPUT_SIG=$(git ls-files 'variants/**' 'patches/**' 'scripts/**' 'build.sh' | sort | xargs sha256sum | sha256sum | cut -d' ' -f1)
+          INPUT_SIG=$(git ls-files -s -z 'variants/**' 'patches/**' 'scripts/**' 'build.sh' '.github/workflows/build.yml' | sha256sum | cut -d' ' -f1)
           echo "key=$INPUT_SIG" >> "$GITHUB_OUTPUT"
 
       - name: Search existing artifact
         if: steps.gate.outputs.skip != 'true'
         id: search
+        env:
+          API_URL: ${{ github.api_url }}
+          BUILD_KEY: ${{ steps.sig.outputs.key }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          KEY="${{ steps.sig.outputs.key }}"
-          ARTIFACT_NAME="firmware-$KEY"
+          ARTIFACT_NAME="firmware-$BUILD_KEY"
           FOUND=false
           ARTIFACT_ID=""
 
@@ -136,19 +168,30 @@ jobs:
           # treat it as "no existing artifact found" so build proceeds (worst case:
           # a redundant build). This avoids false-negative where a build would be
           # skipped due to a transient API error.
-          RESPONSE=$(curl -sf -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${{ github.api_url }}/repos/${{ github.repository }}/actions/artifacts?per_page=5&name=$ARTIFACT_NAME" \
+          RESPONSE=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+            "$API_URL/repos/$REPOSITORY/actions/artifacts?per_page=100&name=$ARTIFACT_NAME" \
             2>/dev/null) || RESPONSE='{"artifacts":[]}'
 
-          # Find first non-expired artifact
-          ARTIFACT_ID=$(echo "$RESPONSE" | jq -r '(.artifacts // [] | map(select(.expired == false)) | first | .id) // empty' 2>/dev/null)
-          if [ -n "$ARTIFACT_ID" ] && [ "$ARTIFACT_ID" != "null" ]; then
-            FOUND=true
-            CREATED=$(echo "$RESPONSE" | jq -r '(.artifacts // [] | map(select(.expired == false)) | first | .created_at) // empty' 2>/dev/null)
-            echo "::notice::Found existing artifact $ARTIFACT_NAME (ID: $ARTIFACT_ID, created: $CREATED)"
-          else
+          CANDIDATES=$(echo "$RESPONSE" | jq -r --arg branch "$DEFAULT_BRANCH" \
+            'if (.artifacts | type) == "array" then .artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch) | [.id, .workflow_run.id, .created_at] | @tsv else error("expected artifacts array") end' \
+            2>/dev/null) || CANDIDATES=""
+          while IFS=$'\t' read -r CANDIDATE_ID RUN_ID CREATED; do
+            [ -n "$CANDIDATE_ID" ] || continue
+            RUN_RESPONSE=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+              "$API_URL/repos/$REPOSITORY/actions/runs/$RUN_ID" 2>/dev/null) || RUN_RESPONSE='{}'
+            if echo "$RUN_RESPONSE" | jq -e --arg repository "$REPOSITORY" \
+                '.conclusion == "success" and (.event == "push" or .event == "workflow_dispatch") and .head_repository.full_name == $repository and .path == ".github/workflows/build.yml"' \
+                >/dev/null 2>&1; then
+              FOUND=true
+              ARTIFACT_ID="$CANDIDATE_ID"
+              echo "::notice::Found trusted artifact $ARTIFACT_NAME (ID: $ARTIFACT_ID, created: $CREATED)"
+              break
+            fi
+          done <<< "$CANDIDATES"
+          if [ "$FOUND" != true ]; then
+            ARTIFACT_ID=""
             # Distinguish "no artifact found" from "API failed to parse"
-            if ! echo "$RESPONSE" | jq -e '.artifacts' >/dev/null 2>&1; then
+            if ! echo "$RESPONSE" | jq -e '.artifacts | arrays' >/dev/null 2>&1; then
               echo "::warning::Artifacts API returned unparseable response, assuming no cache hit (fail-safe)"
             fi
           fi
@@ -157,21 +200,23 @@ jobs:
 
       - name: Download and re-upload artifact
         if: steps.search.outputs.found == 'true'
+        env:
+          API_URL: ${{ github.api_url }}
+          ARTIFACT_ID: ${{ steps.search.outputs.artifact-id }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          ARTIFACT_ID="${{ steps.search.outputs.artifact-id }}"
-          ARTIFACT_NAME="firmware-${{ steps.sig.outputs.key }}"
-
           echo "Downloading artifact $ARTIFACT_ID..."
-          curl -sfL -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+          curl -sfL -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
-            "${{ github.api_url }}/repos/${{ github.repository }}/actions/artifacts/$ARTIFACT_ID/zip" \
+            "$API_URL/repos/$REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
             -o artifacts.zip
           unzip -q artifacts.zip -d artifacts/
           rm artifacts.zip
 
       - name: Upload artifact (cache hit)
         if: steps.search.outputs.found == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: firmware-${{ steps.sig.outputs.key }}
           path: artifacts/
@@ -206,10 +251,12 @@ jobs:
 
     steps:
       - name: Checkout this repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # main
         with:
           tool-cache: false
           android: true
@@ -238,17 +285,18 @@ jobs:
       - name: Extract OPENWRT_SHA
         id: owsha
         # Extract OPENWRT_SHA from build.sh for use in cache keys.
-        # tools and dl caches only depend on OpenWrt commit, not on
-        # PR_21495_SHA, BDF_COMMIT, patches, or build.config.
-        # Using OPENWRT_SHA directly (instead of hashFiles('build.sh'))
-        # avoids unnecessary cache invalidation when PR/BDF commits change.
+        # Host tools depend on OpenWrt core; downloads also depend on pinned feeds.
         run: |
           SHA=$(grep '^OPENWRT_SHA=' "$GITHUB_WORKSPACE/build.sh" | cut -d'"' -f2)
+          DEPS_KEY=$(grep -E '^(OPENWRT_SHA|[A-Z]+_FEED_SHA)=' "$GITHUB_WORKSPACE/build.sh" | sha256sum | cut -d' ' -f1)
+          TOOLCHAIN_CONFIG_KEY=$(grep -hE '^(CONFIG_TARGET_|CONFIG_GCC_|CONFIG_BINUTILS_|CONFIG_USE_(MUSL|GLIBC)|CONFIG_LIBC|CONFIG_EXTERNAL_TOOLCHAIN)' variants/*/build.config | LC_ALL=C sort -u | sha256sum | cut -d' ' -f1)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "deps-key=$DEPS_KEY" >> "$GITHUB_OUTPUT"
+          echo "toolchain-config-key=$TOOLCHAIN_CONFIG_KEY" >> "$GITHUB_OUTPUT"
           echo "OPENWRT_SHA: $SHA"
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           # OpenWrt sets CCACHE_DIR to $(TOPDIR)/.ccache (rules.mk:354),
           # which is openwrt/.ccache in our build layout.
@@ -262,18 +310,17 @@ jobs:
             ccache-${{ env.TARGET }}-shared-v18-
 
       - name: Cache dl (downloaded source tarballs)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          # dl cache only depends on OpenWrt commit (which source tarballs
-          # to download is determined by OpenWrt's Makefiles, not by our
-          # patches/variants/PR commits).
+          # Cache identity pins upstream revisions. Variant selections may add
+          # tarballs, but the download cache is safely reusable as a superset.
           path: openwrt/dl
-          key: dl-${{ env.TARGET }}-v1-${{ steps.owsha.outputs.sha }}
+          key: dl-${{ env.TARGET }}-v2-${{ steps.owsha.outputs.deps-key }}
           restore-keys: |
-            dl-${{ env.TARGET }}-v1-
+            dl-${{ env.TARGET }}-v2-
 
       - name: Cache host tools (staging_dir/host + build_dir/host)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           # Cache host tools build artifacts and stamps together:
           # - staging_dir/host: installed binaries + _installed stamps
@@ -287,8 +334,14 @@ jobs:
             openwrt/staging_dir/host
             openwrt/build_dir/host
           key: host-tools-${{ env.TARGET }}-v1-${{ steps.owsha.outputs.sha }}
-          restore-keys: |
-            host-tools-${{ env.TARGET }}-v1-
+
+      - name: Cache source-built toolchain
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            openwrt/staging_dir/toolchain-*
+            openwrt/build_dir/toolchain-*
+          key: toolchain-${{ env.TARGET }}-v1-${{ steps.owsha.outputs.sha }}-${{ steps.owsha.outputs.toolchain-config-key }}
 
       - name: Build variants
         run: |
@@ -326,7 +379,7 @@ jobs:
           echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: firmware-${{ needs.check.outputs.build-key }}
           path: artifacts/
@@ -334,15 +387,25 @@ jobs:
   release:
     name: Release
     needs: [check, build]
-    if: always() && needs.check.outputs.skip-all != 'true' && inputs.release_tag != ''
+    if: >-
+      always() &&
+      needs.check.outputs.skip-all != 'true' &&
+      inputs.release_tag != '' &&
+      (needs.build.result == 'success' || needs.check.outputs.skip-build == 'true')
     runs-on: ubuntu-22.04
+
+    permissions:
+      actions: read
+      contents: write
 
     steps:
       - name: Checkout this repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: firmware-${{ needs.check.outputs.build-key }}
           path: artifacts/
@@ -369,7 +432,7 @@ jobs:
           ls -la
 
       - name: Create release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ inputs.release_tag }}
           files: release/*
