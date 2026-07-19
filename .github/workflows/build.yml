@@ -134,6 +134,8 @@ jobs:
           done
           bash tests/ci-workflow-audit.sh
           bash tests/build-artifacts.sh
+          bash tests/wireless-guard.sh
+          bash tests/builtin-packages.sh
 
       - name: Compute build signature
         if: steps.gate.outputs.skip != 'true'

@@ -57,6 +57,8 @@ LUCI_FEED_SHA="25b3d5b9908687dceabe7804b4003ce345323ced"
 ROUTING_FEED_SHA="c7872431105f69894201dc522b7560e47d1e8ba9"
 TELEPHONY_FEED_SHA="5d68d53c160a325ea9d03fce393e051573bcc736"
 VIDEO_FEED_SHA="a951381b6c58b9b1eb087f09c9a20cff4ffe8063"
+PASSWALL_FEED_SHA="3e3cf508b51f190397799b858dd7e0b008972d9c"
+PASSWALL_PACKAGES_FEED_SHA="9d391e568d61c43be683b747b9ede811a61fc315"
 
 # ── Defaults ─────────────────────────────────────────────────────────────
 VARIANTS="${DEFAULT_VARIANTS}"
@@ -466,15 +468,27 @@ pin_feed() {
     git -C "feeds/$name" checkout --detach "$revision"
 }
 
+configure_custom_feeds() {
+    [ -f feeds.conf ] || cp feeds.conf.default feeds.conf
+
+    grep -q '^src-git passwall ' feeds.conf ||
+        echo 'src-git passwall https://github.com/Openwrt-Passwall/openwrt-passwall.git' >> feeds.conf
+    grep -q '^src-git passwall_packages ' feeds.conf ||
+        echo 'src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git' >> feeds.conf
+}
+
 update_feeds() {
     echo ""
     echo "=== Updating feeds ==="
+    configure_custom_feeds
     ./scripts/feeds update -a
     pin_feed packages "$PACKAGES_FEED_SHA"
     pin_feed luci "$LUCI_FEED_SHA"
     pin_feed routing "$ROUTING_FEED_SHA"
     pin_feed telephony "$TELEPHONY_FEED_SHA"
     pin_feed video "$VIDEO_FEED_SHA"
+    pin_feed passwall "$PASSWALL_FEED_SHA"
+    pin_feed passwall_packages "$PASSWALL_PACKAGES_FEED_SHA"
     ./scripts/feeds update -i -a
     ./scripts/feeds install -a
 }

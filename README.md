@@ -12,12 +12,14 @@ OpenWrt firmware with Wi-Fi support for CMCC PZ-L8 router, available in two vari
 |---------|---------|-------------|
 | **Purpose** | Access Point / Mesh Node | Main Router |
 | **Network Ports** | All bridged (lan1-3, wan) | WAN + LAN separated |
-| **DHCP Server** | ❌ No | ✅ Yes (dnsmasq) |
+| **DHCP Server** | ❌ No | ✅ Yes (dnsmasq-full) |
 | **Firewall** | ❌ No | ✅ Yes (firewall4) |
 | **PPPoE Support** | ❌ No | ✅ Yes |
 | **IPv6** | SLAAC client | Full (odhcp6c + odhcpd) |
 | **Mesh (802.11s)** | ✅ Yes + usteer | ❌ No |
 | **LuCI** | Minimal | Full |
+| **Chinese + Dashboard** | ✅ Built in | ✅ Built in |
+| **PassWall** | ❌ Not applicable to a transparent AP | ✅ Built in (nftables + Xray) |
 | **Tailscale** | ✅ Built in | ✅ Built in |
 
 ### Using Tailscale
@@ -168,30 +170,21 @@ The `-n` flag will not preserve configuration files. Omit it to keep your curren
 
 ---
 
-## Installing Language Packs
+## Built-in Management and Proxy Components
 
-The firmware comes with English as the default language.
+Both firmware variants include:
 
-### Via LuCI
+- `luci-mod-dashboard`
+- `luci-i18n-dashboard-zh-cn`
+- `luci-i18n-base-zh-cn`
+- `luci-i18n-package-manager-zh-cn`
+- `tailscale`
+- `luci-app-tailscale`
+- `luci-i18n-tailscale-zh-cn`
 
-1. Navigate to **System** → **Software**
-2. Click **Update lists**
-3. Search for and install the following packages:
-   - `luci-i18n-base-zh-cn`
-   - `luci-i18n-package-manager-zh-cn`
-4. Navigate to **System** → **Language** and select Chinese
+Router mode additionally includes `luci-i18n-firewall-zh-cn`, `luci-app-passwall`, and `luci-i18n-passwall-zh-cn`, with nftables transparent proxying and the Xray core. To fit the 128MB NAND, optional Sing-box, Hysteria, NaiveProxy, Shadowsocks/SSR, and other proxy cores are not built in simultaneously.
 
-### Via SSH
-
-```bash
-apk update
-apk add luci-i18n-base-zh-cn luci-i18n-package-manager-zh-cn
-```
-
-### Additional Language Packs
-
-- **Router Mode**: Install `luci-i18n-firewall-zh-cn` for firewall interface translation
-- **AP Mode**: Install `luci-i18n-usteer-zh-cn` for usteer roaming interface translation
+AP mode includes `luci-i18n-usteer-zh-cn`. It has no firewall, DHCP, NAT, or routing stack, so it does not include a non-functional PassWall installation.
 
 ---
 
@@ -234,6 +227,15 @@ Although this patch does not comply with the chip specifications, it has no nega
 - **Installed to**:
   - `/lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin`
   - `/lib/firmware/ath11k/QCN6122/hw1.0/board-2.bin`
+
+### PZ-L8 Wireless Configuration Guard
+
+The firmware adds device-level safeguards in the wireless backend so known-bad combinations cannot take WiFi down when written through LuCI, SSH, RPC, or restored configurations:
+
+- Parse `sae-compat` as WPA2/WPA3 transition mode so hostapd receives the configured passphrase.
+- On the PZ-L8 5GHz radio, log a warning and fall back from `VHT160`, `HE160`, or `EHT160` to the matching 80MHz mode. The current QCN6122 firmware cannot reliably complete automatic channel selection or DFS setup as a 160MHz AP.
+
+The guard runs in netifd's configuration parser and therefore does not depend on a particular management interface.
 
 ---
 

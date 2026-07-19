@@ -12,12 +12,14 @@
 |------|---------|----------|
 | **用途** | 接入点 / Mesh 节点 | 主路由 |
 | **网口** | 全部桥接（lan1-3、wan） | WAN + LAN 分离 |
-| **DHCP 服务** | ❌ 无 | ✅ 有（dnsmasq） |
+| **DHCP 服务** | ❌ 无 | ✅ 有（dnsmasq-full） |
 | **防火墙** | ❌ 无 | ✅ 有（firewall4） |
 | **PPPoE 拨号** | ❌ 无 | ✅ 有 |
 | **IPv6** | SLAAC 客户端 | 完整支持（odhcp6c + odhcpd） |
 | **Mesh（802.11s）** | ✅ 有 + usteer | ❌ 无 |
 | **LuCI 界面** | 精简版 | 完整版 |
+| **中文 + Dashboard** | ✅ 内置 | ✅ 内置 |
+| **PassWall** | ❌ 不适用于透明 AP | ✅ 内置（nftables + Xray） |
 | **Tailscale** | ✅ 内置 | ✅ 内置 |
 
 ### 使用 Tailscale
@@ -168,30 +170,21 @@ sysupgrade -n /tmp/openwrt-qualcommax-ipq50xx-cmcc_pz-l8-squashfs-sysupgrade.bin
 
 ---
 
-## 安装语言包
+## 内置管理与代理组件
 
-固件默认语言为英文。
+两个固件版本均已内置：
 
-### 通过 LuCI
+- `luci-mod-dashboard`
+- `luci-i18n-dashboard-zh-cn`
+- `luci-i18n-base-zh-cn`
+- `luci-i18n-package-manager-zh-cn`
+- `tailscale`
+- `luci-app-tailscale`
+- `luci-i18n-tailscale-zh-cn`
 
-1. 进入 **系统** → **软件包**
-2. 点击 **更新列表**
-3. 搜索并安装以下软件包：
-   - `luci-i18n-base-zh-cn`
-   - `luci-i18n-package-manager-zh-cn`
-4. 进入 **系统** → **语言**，选择中文
+路由模式还内置 `luci-i18n-firewall-zh-cn`、PassWall 的 LuCI 界面包 `luci-app-passwall` 及中文包 `luci-i18n-passwall-zh-cn`，使用 nftables 透明代理及 Xray 核心。为适配 128MB NAND，没有同时内置 Sing-box、Hysteria、NaiveProxy、Shadowsocks/SSR 等可选核心。
 
-### 通过 SSH
-
-```bash
-apk update
-apk add luci-i18n-base-zh-cn luci-i18n-package-manager-zh-cn
-```
-
-### 其他语言包
-
-- **路由模式**：安装 `luci-i18n-firewall-zh-cn` 获取防火墙界面中文翻译
-- **AP 模式**：安装 `luci-i18n-usteer-zh-cn` 获取 usteer 漫游界面中文翻译
+AP 模式内置 `luci-i18n-usteer-zh-cn`；由于没有防火墙、DHCP 和 NAT 路由栈，因此不内置无法正常工作的 PassWall。
 
 ---
 
@@ -234,6 +227,15 @@ FM25LS01 规格每 512 字节数据需 1-bit on-die ECC。
 - **安装到**：
   - `/lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin`
   - `/lib/firmware/ath11k/QCN6122/hw1.0/board-2.bin`
+
+### PZ-L8 无线配置保护
+
+固件在无线后端加入了设备级保护，避免 LuCI、SSH、RPC 或旧配置写入已知会导致无线启动失败的组合：
+
+- 将 `sae-compat` 按 WPA2/WPA3 兼容模式解析，确保 hostapd 能收到密码配置。
+- PZ-L8 的 5GHz 收到 `VHT160`、`HE160` 或 `EHT160` 时记录警告并回退到对应的 80MHz 模式。当前 QCN6122 固件在 160MHz AP 模式下无法稳定完成自动选信道或 DFS 建链。
+
+该保护位于 netifd 配置解析层，因此不依赖具体的管理界面。
 
 ---
 
