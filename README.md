@@ -24,7 +24,7 @@ OpenWrt firmware with Wi-Fi support for CMCC PZ-L8 router, available in two vari
 
 ### Using Tailscale
 
-Tailscale is built into both firmware variants. Log in to the device over SSH and run:
+Tailscale and its community LuCI management application are built into both firmware variants. You can also log in over SSH and run:
 
 ```bash
 /etc/init.d/tailscale enable
@@ -179,8 +179,10 @@ Both firmware variants include:
 - `luci-i18n-base-zh-cn`
 - `luci-i18n-package-manager-zh-cn`
 - `tailscale`
-- `luci-app-tailscale`
-- `luci-i18n-tailscale-zh-cn`
+- `luci-app-tailscale-community`
+- `luci-i18n-tailscale-community-zh-cn`
+
+The Tailscale LuCI package uses the `-community` suffix in the pinned LuCI feed; the unsuffixed `luci-app-tailscale` package does not exist there.
 
 Router mode additionally includes `luci-i18n-firewall-zh-cn`, `luci-app-passwall`, and `luci-i18n-passwall-zh-cn`, with nftables transparent proxying and the Xray core. To fit the 128MB NAND, optional Sing-box, Hysteria, NaiveProxy, Shadowsocks/SSR, and other proxy cores are not built in simultaneously.
 

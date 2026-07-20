@@ -1,0 +1,102 @@
+diff --git a/package/kernel/mac80211/Makefile b/package/kernel/mac80211/Makefile
+index 5286771339..25c48a4331 100644
+--- a/package/kernel/mac80211/Makefile
++++ b/package/kernel/mac80211/Makefile
+@@ -280,9 +280,12 @@ C_DEFINES=
+ 
+ ifeq ($(BUILD_VARIANT),smallbuffers)
+ 	C_DEFINES+= -DCONFIG_ATH10K_SMALLBUFFERS
+-	C_DEFINES+= -DCONFIG_ATH11K_SMALLBUFFERS
+ endif
+ 
++ifneq ($(CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_cmcc_pz-l8),)
++	C_DEFINES+= -DCONFIG_ATH11K_SMALLBUFFERS
++endif
++
+ MAKE_OPTS:= \
+ 	$(subst -C $(LINUX_DIR),-C "$(PKG_BUILD_DIR)",$(KERNEL_MAKEOPTS)) \
+ 	EXTRA_CFLAGS="-I$(PKG_BUILD_DIR)/include $(IREMAP_CFLAGS) $(C_DEFINES)" \
+diff --git a/package/kernel/mac80211/ath.mk b/package/kernel/mac80211/ath.mk
+index e87cef5600..9adb8914cd 100644
+--- a/package/kernel/mac80211/ath.mk
++++ b/package/kernel/mac80211/ath.mk
+@@ -1,8 +1,9 @@
+ PKG_DRIVERS += \
+ 	ath ath5k ath6kl ath6kl-sdio ath6kl-usb ath9k ath9k-common ath9k-htc ath10k ath10k-smallbuffers \
+-	ath11k ath11k-smallbuffers ath11k-ahb ath11k-pci ath12k carl9170 owl-loader ar5523 wil6210 qcom-qmi-helpers
++	ath11k ath11k-ahb ath11k-pci ath12k carl9170 owl-loader ar5523 wil6210 qcom-qmi-helpers
+ 
+ PKG_CONFIG_DEPENDS += \
++	CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_cmcc_pz-l8 \
+ 	CONFIG_PACKAGE_ATH_DEBUG \
+ 	CONFIG_PACKAGE_ATH_DFS \
+ 	CONFIG_PACKAGE_ATH_SPECTRAL \
+@@ -65,8 +66,7 @@ config-$(CONFIG_ATH12K_THERMAL) += ATH12K_THERMAL
+ config-$(call config_package,ath9k-htc) += ATH9K_HTC
+ config-$(call config_package,ath10k,regular) += ATH10K ATH10K_PCI
+ config-$(call config_package,ath10k-smallbuffers,smallbuffers) += ATH10K ATH10K_PCI ATH10K_SMALLBUFFERS
+-config-$(call config_package,ath11k,regular) += ATH11K
+-config-$(call config_package,ath11k-smallbuffers,smallbuffers) += ATH11K ATH11K_SMALLBUFFERS
++config-$(call config_package,ath11k) += ATH11K
+ config-$(call config_package,ath11k-ahb) += ATH11K_AHB
+ config-$(call config_package,ath11k-pci) += ATH11K_PCI
+ config-$(call config_package,ath12k) += ATH12K
+@@ -312,7 +312,7 @@ define KernelPackage/ath10k-smallbuffers
+   PROVIDES:=@kmod-ath10k-any
+ endef
+ 
+-define KernelPackage/ath11k/Default
++define KernelPackage/ath11k
+   $(call KernelPackage/mac80211/Default)
+   TITLE:=Qualcomm 802.11ax wireless chipset support (common code)
+   URL:=https://wireless.wiki.kernel.org/en/users/drivers/ath11k
+@@ -320,17 +320,9 @@ define KernelPackage/ath11k/Default
+   DEPENDS+= +kmod-ath +@DRIVER_11AC_SUPPORT +@DRIVER_11AX_SUPPORT \
+   +kmod-crypto-michael-mic +ATH11K_THERMAL:kmod-hwmon-core \
+   +ATH11K_THERMAL:kmod-thermal +kmod-qcom-qmi-helpers
+-  PROVIDES:=kmod-ath11k
+   FILES:=$(PKG_BUILD_DIR)/drivers/net/wireless/ath/ath11k/ath11k.ko
+ endef
+ 
+-define KernelPackage/ath11k
+-  $(call KernelPackage/ath11k/Default)
+-  VARIANT:=regular
+-  DEFAULT_VARIANT:=1
+-  CONFLICTS:=kmod-ath11k-smallbuffers
+-endef
+-
+ define KernelPackage/ath11k/description
+ This module adds support for Qualcomm Technologies 802.11ax family of
+ chipsets.
+@@ -340,17 +332,11 @@ define KernelPackage/ath11k/config
+ 
+        config ATH11K_THERMAL
+                bool "Enable thermal sensors and throttling support"
+-               depends on PACKAGE_kmod-ath11k || PACKAGE_kmod-ath11k-smallbuffers
++               depends on PACKAGE_kmod-ath11k
+                default y if TARGET_qualcommax
+ 
+ endef
+ 
+-define KernelPackage/ath11k-smallbuffers
+-  $(call KernelPackage/ath11k/Default)
+-  TITLE+= (small buffers for low-RAM devices)
+-  VARIANT:=smallbuffers
+-endef
+-
+ define KernelPackage/ath11k-ahb
+   $(call KernelPackage/mac80211/Default)
+   TITLE:=Qualcomm 802.11ax AHB wireless chipset support
+diff --git a/target/linux/qualcommax/image/ipq50xx.mk b/target/linux/qualcommax/image/ipq50xx.mk
+index cbf24797ef..3a1641a8e0 100644
+--- a/target/linux/qualcommax/image/ipq50xx.mk
++++ b/target/linux/qualcommax/image/ipq50xx.mk
+@@ -46,7 +46,7 @@ define Device/cmcc_pz-l8
+ 	PAGESIZE := 2048
+ 	IMAGE_SIZE := 59392k
+ 	NAND_SIZE := 128m
+-	DEVICE_PACKAGES := kmod-ath11k-smallbuffers ath11k-firmware-ipq5018-qcn6122 ipq-wifi-cmcc_pz-l8
++	DEVICE_PACKAGES := kmod-ath11k-ahb ath11k-firmware-ipq5018-qcn6122 ipq-wifi-cmcc_pz-l8
+ endef
+ TARGET_DEVICES += cmcc_pz-l8
+ 

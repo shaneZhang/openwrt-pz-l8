@@ -47,6 +47,7 @@ if [ -z "$DEFAULT_VARIANTS" ]; then
     exit 1
 fi
 
+PR_21495_BASE_SHA="ed2a36afae03b62de7b9a09b2e3eb62c5eae31bb"
 PR_21495_SHA="bb1d6cf5472bf0a5e4ebe5f20bc03011122a5734"
 BDF_COMMIT="f7ad5fee1924efdb5d8b2d1bf95bd3867d22e701"
 OPENWRT_REPO="https://github.com/openwrt/openwrt.git"
@@ -55,8 +56,6 @@ OPENWRT_SHA="a5c5ca0666533a0af027e73f80fbc94f21be54c3"
 PACKAGES_FEED_SHA="a9f0e9fae4c33094a51a190ff06f6ea26acfbd92"
 LUCI_FEED_SHA="25b3d5b9908687dceabe7804b4003ce345323ced"
 ROUTING_FEED_SHA="c7872431105f69894201dc522b7560e47d1e8ba9"
-TELEPHONY_FEED_SHA="5d68d53c160a325ea9d03fce393e051573bcc736"
-VIDEO_FEED_SHA="a951381b6c58b9b1eb087f09c9a20cff4ffe8063"
 PASSWALL_FEED_SHA="3e3cf508b51f190397799b858dd7e0b008972d9c"
 PASSWALL_PACKAGES_FEED_SHA="9d391e568d61c43be683b747b9ede811a61fc315"
 
@@ -340,22 +339,22 @@ merge_pr_21495() {
     echo ""
     echo "=== Applying PR #21495 (ath11k smallbuffers + PZ-L8 WiFi) ==="
 
-    # Fetch the PR commit (full history available since prepare_openwrt does full clone)
-    git fetch origin "$PR_21495_SHA" || {
-        echo "::error::Failed to fetch PR commit $PR_21495_SHA"
+    # Fetch both immutable ends of the PR series. Pinning the base avoids
+    # deriving the patch from the moving origin/main branch.
+    git fetch origin "$PR_21495_BASE_SHA" "$PR_21495_SHA" || {
+        echo "::error::Failed to fetch PR range $PR_21495_BASE_SHA..$PR_21495_SHA"
         exit 1
     }
 
-    # Use three-dot diff to extract only PR #21495's own changes.
-    # git diff origin/main...PR_21495_SHA = diff from merge-base to PR_21495_SHA,
-    # which excludes unrelated OpenWrt changes between OPENWRT_SHA and PR's base.
+    # Extract the exact pinned PR series instead of diffing against origin/main.
+    # A three-dot diff against a moving branch can silently change over time.
     #
     # Exclude the ath11k caldata hotplug script from PR apply. PR #21495 adds
     # cmcc,pz-l8 entries to it but in a "bare" form (caldata_extract only,
     # no MAC patch). We apply our own caldata patch (patches/openwrt/001-pz-l8-caldata.patch)
     # afterwards which inserts cmcc,pz-l8 case blocks with full MAC patch.
     # This decouples our caldata handling from PR's writing style.
-    if ! git diff "origin/$OPENWRT_BRANCH...$PR_21495_SHA" \
+    if ! git diff "$PR_21495_BASE_SHA" "$PR_21495_SHA" \
             | git apply --3way \
                 --exclude='target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata'; then
         echo "::warning::git apply encountered conflicts."
@@ -462,35 +461,48 @@ verify_sha256() {
     fi
 }
 
-pin_feed() {
-    local name="$1" revision="$2"
-    git -C "feeds/$name" fetch origin "$revision"
-    git -C "feeds/$name" checkout --detach "$revision"
+configure_feeds() {
+    # Keep the feed set deterministic and limited to packages used by these
+    # firmware variants. The default telephony/video feeds are not needed and
+    # currently contain unresolved host/source dependencies that only add
+    # warnings and failure surface to this build.
+    cat > feeds.conf <<EOF
+src-git packages https://git.openwrt.org/feed/packages.git^$PACKAGES_FEED_SHA
+src-git luci https://git.openwrt.org/project/luci.git^$LUCI_FEED_SHA
+src-git routing https://git.openwrt.org/feed/routing.git^$ROUTING_FEED_SHA
+src-git passwall https://github.com/Openwrt-Passwall/openwrt-passwall.git^$PASSWALL_FEED_SHA
+src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^$PASSWALL_PACKAGES_FEED_SHA
+EOF
 }
 
-configure_custom_feeds() {
-    [ -f feeds.conf ] || cp feeds.conf.default feeds.conf
+install_configured_feed_packages() {
+    local package
+    local -a packages=()
 
-    grep -q '^src-git passwall ' feeds.conf ||
-        echo 'src-git passwall https://github.com/Openwrt-Passwall/openwrt-passwall.git' >> feeds.conf
-    grep -q '^src-git passwall_packages ' feeds.conf ||
-        echo 'src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git' >> feeds.conf
+    # Install only feed packages explicitly selected by a variant. The feeds
+    # tool recursively installs their package/build dependencies. Installing
+    # every package from every feed exposes this build to unrelated broken
+    # metadata and creates thousands of unnecessary package symlinks.
+    while IFS= read -r package; do
+        if grep -hFqx "Package: $package" feeds/*.index; then
+            packages+=("$package")
+        fi
+    done < <(
+        sed -n 's/^CONFIG_PACKAGE_\([^=]*\)=y$/\1/p' \
+            "$PROJECT_ROOT"/variants/*/build.config | LC_ALL=C sort -u
+    )
+
+    if [ "${#packages[@]}" -gt 0 ]; then
+        ./scripts/feeds install "${packages[@]}"
+    fi
 }
 
 update_feeds() {
     echo ""
     echo "=== Updating feeds ==="
-    configure_custom_feeds
+    configure_feeds
     ./scripts/feeds update -a
-    pin_feed packages "$PACKAGES_FEED_SHA"
-    pin_feed luci "$LUCI_FEED_SHA"
-    pin_feed routing "$ROUTING_FEED_SHA"
-    pin_feed telephony "$TELEPHONY_FEED_SHA"
-    pin_feed video "$VIDEO_FEED_SHA"
-    pin_feed passwall "$PASSWALL_FEED_SHA"
-    pin_feed passwall_packages "$PASSWALL_PACKAGES_FEED_SHA"
-    ./scripts/feeds update -i -a
-    ./scripts/feeds install -a
+    install_configured_feed_packages
 }
 
 collect_artifacts() {
@@ -583,8 +595,18 @@ build_variants() {
         # symbol table doesn't recognize - 945 false positives, all fatal
         # under KCONFIG_WERROR.
         DEFCONFIG_LOG="$BUILD_TMP_DIR/defconfig-$VARIANT.log"
+        DEFCONFIG_FAILED=false
         if ! env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
                 make defconfig 2>&1 | tee "$DEFCONFIG_LOG"; then
+            DEFCONFIG_FAILED=true
+        fi
+        # Some Kconfig versions print recursive dependency errors but still
+        # return success after writing a partial .config. Treat their error
+        # diagnostics as fatal regardless of the process exit code.
+        if grep -Eq '(^|:)error:|recursive dependency detected' "$DEFCONFIG_LOG"; then
+            DEFCONFIG_FAILED=true
+        fi
+        if [ "$DEFCONFIG_FAILED" = true ]; then
             echo ""
             echo "::error file=$VARIANT_DIR/build.config::Config validation failed (see kconfig warnings above)"
             echo "Common causes:"
@@ -617,8 +639,12 @@ build_variants() {
         # (dependency cycle or incomplete resolution) - treat as error.
         FIRST_PASS_CONFIG="$BUILD_TMP_DIR/config-first-pass-$VARIANT"
         cp .config "$FIRST_PASS_CONFIG"
-        env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
-            make defconfig 2>&1 | tee "$DEFCONFIG_LOG"
+        if ! env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
+                make defconfig 2>&1 | tee "$DEFCONFIG_LOG" ||
+                grep -Eq '(^|:)error:|recursive dependency detected' "$DEFCONFIG_LOG"; then
+            echo "::error file=$VARIANT_DIR/build.config::Second defconfig validation failed"
+            exit 1
+        fi
         if ! diff -q "$FIRST_PASS_CONFIG" .config >/dev/null; then
             echo "::error file=$VARIANT_DIR/build.config::defconfig did not converge (2nd run changed .config)"
             echo "This indicates unstable config - check for dependency conflicts."

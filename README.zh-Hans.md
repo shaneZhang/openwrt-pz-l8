@@ -24,7 +24,7 @@
 
 ### 使用 Tailscale
 
-两个固件版本都已内置 Tailscale。通过 SSH 登录设备后运行：
+两个固件版本都已内置 Tailscale 及其 community LuCI 管理界面。也可以通过 SSH 登录设备后运行：
 
 ```bash
 /etc/init.d/tailscale enable
@@ -179,8 +179,10 @@ sysupgrade -n /tmp/openwrt-qualcommax-ipq50xx-cmcc_pz-l8-squashfs-sysupgrade.bin
 - `luci-i18n-base-zh-cn`
 - `luci-i18n-package-manager-zh-cn`
 - `tailscale`
-- `luci-app-tailscale`
-- `luci-i18n-tailscale-zh-cn`
+- `luci-app-tailscale-community`
+- `luci-i18n-tailscale-community-zh-cn`
+
+当前固定版本的 LuCI feed 使用带 `-community` 后缀的 Tailscale 包名；其中不存在不带后缀的 `luci-app-tailscale`。
 
 路由模式还内置 `luci-i18n-firewall-zh-cn`、PassWall 的 LuCI 界面包 `luci-app-passwall` 及中文包 `luci-i18n-passwall-zh-cn`，使用 nftables 透明代理及 Xray 核心。为适配 128MB NAND，没有同时内置 Sing-box、Hysteria、NaiveProxy、Shadowsocks/SSR 等可选核心。
 
