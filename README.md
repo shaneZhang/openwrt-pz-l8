@@ -184,9 +184,9 @@ Both firmware variants include:
 
 The Tailscale LuCI package uses the `-community` suffix in the pinned LuCI feed; the unsuffixed `luci-app-tailscale` package does not exist there.
 
-Router mode additionally includes `luci-i18n-firewall-zh-cn`, `luci-app-passwall`, and `luci-i18n-passwall-zh-cn`, with nftables transparent proxying and the Xray core. To fit the 128MB NAND, optional Sing-box, Hysteria, NaiveProxy, Shadowsocks/SSR, and other proxy cores are not built in simultaneously.
+Router mode additionally includes `luci-i18n-firewall-zh-cn`, `luci-app-passwall`, and `luci-i18n-passwall-zh-cn`, with nftables transparent proxying, Xray (`xray-core`, `/usr/bin/xray`), and Sing-box (`sing-box`, `/usr/bin/sing-box`). Other optional cores such as Hysteria, NaiveProxy, and Shadowsocks/SSR remain disabled to preserve space on the 128MB NAND. Firmware artifacts include the target package manifest so the embedded package list can be audited.
 
-AP mode includes `luci-i18n-usteer-zh-cn`. It has no firewall, DHCP, NAT, or routing stack, so it does not include a non-functional PassWall installation.
+AP mode includes `luci-i18n-usteer-zh-cn`. It has no firewall, DHCP, NAT, or routing stack, so it does not include PassWall, Xray, or Sing-box.
 
 ---
 

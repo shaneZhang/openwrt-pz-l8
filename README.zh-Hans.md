@@ -184,9 +184,9 @@ sysupgrade -n /tmp/openwrt-qualcommax-ipq50xx-cmcc_pz-l8-squashfs-sysupgrade.bin
 
 当前固定版本的 LuCI feed 使用带 `-community` 后缀的 Tailscale 包名；其中不存在不带后缀的 `luci-app-tailscale`。
 
-路由模式还内置 `luci-i18n-firewall-zh-cn`、PassWall 的 LuCI 界面包 `luci-app-passwall` 及中文包 `luci-i18n-passwall-zh-cn`，使用 nftables 透明代理及 Xray 核心。为适配 128MB NAND，没有同时内置 Sing-box、Hysteria、NaiveProxy、Shadowsocks/SSR 等可选核心。
+路由模式还内置 `luci-i18n-firewall-zh-cn`、PassWall 的 LuCI 界面包 `luci-app-passwall` 及中文包 `luci-i18n-passwall-zh-cn`，使用 nftables 透明代理，并同时内置 Xray（软件包 `xray-core`，程序路径 `/usr/bin/xray`）和 Sing-box（软件包 `sing-box`，程序路径 `/usr/bin/sing-box`）。为给 128MB NAND 保留空间，Hysteria、NaiveProxy、Shadowsocks/SSR 等其他可选核心仍保持关闭。固件构建产物会附带目标平台软件包清单，便于核对实际内置的软件包。
 
-AP 模式内置 `luci-i18n-usteer-zh-cn`；由于没有防火墙、DHCP 和 NAT 路由栈，因此不内置无法正常工作的 PassWall。
+AP 模式内置 `luci-i18n-usteer-zh-cn`；由于没有防火墙、DHCP 和 NAT 路由栈，因此不内置 PassWall、Xray 或 Sing-box。
 
 ---
 

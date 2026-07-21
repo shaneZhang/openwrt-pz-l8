@@ -476,14 +476,36 @@ EOF
 }
 
 install_configured_feed_packages() {
-    local package
-    local -a packages=()
+    local package required_package
+    local -a packages=() proxy_packages=()
+
+    # These proxy cores are selected directly so the selective installer does
+    # not have to infer packages from PassWall's conditional Kconfig options.
+    # Both names also exist in the standard packages feed, so install them from
+    # the pinned PassWall packages feed explicitly to avoid provider ambiguity.
+    for required_package in xray-core sing-box; do
+        if grep -hFqx "CONFIG_PACKAGE_${required_package}=y" \
+                "$PROJECT_ROOT"/variants/*/build.config; then
+            if ! grep -Fqx "Package: $required_package" feeds/passwall_packages.index; then
+                echo "::error::Selected proxy package '$required_package' is missing from the pinned PassWall packages feed"
+                return 1
+            fi
+            proxy_packages+=("$required_package")
+        fi
+    done
+
+    if [ "${#proxy_packages[@]}" -gt 0 ]; then
+        ./scripts/feeds install -p passwall_packages "${proxy_packages[@]}"
+    fi
 
     # Install only feed packages explicitly selected by a variant. The feeds
     # tool recursively installs their package/build dependencies. Installing
     # every package from every feed exposes this build to unrelated broken
     # metadata and creates thousands of unnecessary package symlinks.
     while IFS= read -r package; do
+        case "$package" in
+            xray-core|sing-box) continue ;;
+        esac
         if grep -hFqx "Package: $package" feeds/*.index; then
             packages+=("$package")
         fi
@@ -505,11 +527,91 @@ update_feeds() {
     install_configured_feed_packages
 }
 
+verify_resolved_variant_config() {
+    local variant="$1" symbol
+    local -a proxy_symbols=(
+        CONFIG_PACKAGE_luci-app-passwall
+        CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray
+        CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SingBox
+        CONFIG_PACKAGE_xray-core
+        CONFIG_PACKAGE_sing-box
+    )
+
+    if [ "$variant" = "router" ]; then
+        for symbol in "${proxy_symbols[@]}"; do
+            if ! grep -Fqx "$symbol=y" .config; then
+                echo "::error::Resolved router config is missing $symbol=y"
+                return 1
+            fi
+        done
+    elif [ "$variant" = "ap" ]; then
+        for symbol in "${proxy_symbols[@]}"; do
+            if grep -Fqx "$symbol=y" .config; then
+                echo "::error::Resolved AP config unexpectedly enables $symbol=y"
+                return 1
+            fi
+        done
+    fi
+}
+
+find_target_manifest() {
+    local variant="$1" manifest
+    manifest="bin/targets/${TARGET}/${SUBTARGET}/openwrt-${TARGET}-${SUBTARGET}.manifest"
+
+    if [ ! -f "$manifest" ]; then
+        echo "::error::Missing target package manifest for $variant: $manifest" >&2
+        return 1
+    fi
+    printf '%s\n' "$manifest"
+}
+
+manifest_has_package() {
+    local manifest="$1" package="$2"
+    grep -Eq "^${package}([[:space:]]|$)" "$manifest"
+}
+
+verify_staged_binary() {
+    local binary="$1" path
+    for path in build_dir/target-*/root-"$TARGET"/usr/bin/"$binary"; do
+        if [ -x "$path" ]; then
+            return 0
+        fi
+    done
+    echo "::error::Router root filesystem is missing executable /usr/bin/$binary"
+    return 1
+}
+
+verify_built_variant_packages() {
+    local variant="$1" manifest package
+    manifest="$(find_target_manifest "$variant")" || return 1
+
+    if [ "$variant" = "router" ]; then
+        for package in xray-core sing-box; do
+            if ! manifest_has_package "$manifest" "$package"; then
+                echo "::error::Router package manifest is missing $package"
+                return 1
+            fi
+        done
+        verify_staged_binary xray || return 1
+        verify_staged_binary sing-box || return 1
+    elif [ "$variant" = "ap" ]; then
+        for package in xray-core sing-box; do
+            if manifest_has_package "$manifest" "$package"; then
+                echo "::error::AP package manifest unexpectedly contains $package"
+                return 1
+            fi
+        done
+    fi
+}
+
 collect_artifacts() {
-    local variant="$1" artifact_dir="$2" output_dir image
+    local variant="$1" artifact_dir="$2" output_dir image manifest
     local factory_found=false sysupgrade_found=false initramfs_found=false
     output_dir="bin/targets/${TARGET}/${SUBTARGET}"
     mkdir -p "$artifact_dir"
+
+    manifest="$(find_target_manifest "$variant")" || return 1
+    cp -v "$manifest" "$artifact_dir/"
 
     for image in "$output_dir"/*factory*.ubi; do
         [ -f "$image" ] || continue
@@ -538,7 +640,8 @@ reset_variant_outputs() {
     output_dir="bin/targets/${TARGET}/${SUBTARGET}"
     mkdir -p "$artifact_dir" "$output_dir"
     rm -f "$artifact_dir"/*
-    rm -f "$output_dir"/*factory*.ubi "$output_dir"/*sysupgrade*.bin "$output_dir"/*initramfs*.itb
+    rm -f "$output_dir"/*factory*.ubi "$output_dir"/*sysupgrade*.bin \
+        "$output_dir"/*initramfs*.itb "$output_dir"/openwrt-"$TARGET"-"$SUBTARGET".manifest
 }
 
 build_variants() {
@@ -651,6 +754,7 @@ build_variants() {
             diff "$FIRST_PASS_CONFIG" .config | head -30
             exit 1
         fi
+        verify_resolved_variant_config "$VARIANT"
 
         # 3. Download sources
         DL_START=$(date +%s)
@@ -670,6 +774,9 @@ build_variants() {
         make -j"$JOBS" V=w || make -j1 V=w || make -j1 V=s
         BUILD_V_SEC=$(( $(date +%s) - BUILD_V_START ))
         echo "--- Build completed in ${BUILD_V_SEC}s ---"
+
+        # 4. Verify requested packages are embedded in this variant's image
+        verify_built_variant_packages "$VARIANT"
 
         # 5. Collect artifacts
         collect_artifacts "$VARIANT" "$ARTIFACT_DIR"

@@ -34,6 +34,16 @@ assert_line variants/router/build.config 'CONFIG_PACKAGE_dnsmasq-full=y'
 assert_line variants/router/build.config 'CONFIG_PACKAGE_luci-app-passwall=y'
 assert_line variants/router/build.config 'CONFIG_PACKAGE_luci-app-passwall_Nftables_Transparent_Proxy=y'
 assert_line variants/router/build.config 'CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray=y'
+assert_line variants/router/build.config 'CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SingBox=y'
+assert_line variants/router/build.config 'CONFIG_PACKAGE_xray-core=y'
+assert_line variants/router/build.config 'CONFIG_PACKAGE_sing-box=y'
+
+for package in luci-app-passwall xray-core sing-box; do
+	if grep -Fqx "CONFIG_PACKAGE_${package}=y" variants/ap/build.config; then
+		echo "builtin package test failed: AP variant enables $package" >&2
+		exit 1
+	fi
+done
 
 grep -Fq 'Openwrt-Passwall/openwrt-passwall.git' build.sh ||
 	{
@@ -62,6 +72,11 @@ fi
 grep -Fq 'install_configured_feed_packages' build.sh ||
 	{
 		echo 'builtin package test failed: configured feed package installer is missing' >&2
+		exit 1
+	}
+grep -Fq './scripts/feeds install -p passwall_packages' build.sh ||
+	{
+		echo 'builtin package test failed: proxy cores are not pinned to the PassWall packages feed' >&2
 		exit 1
 	}
 if grep -Fq './scripts/feeds install -a' build.sh; then
