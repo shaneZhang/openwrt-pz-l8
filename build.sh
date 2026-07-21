@@ -555,13 +555,23 @@ verify_resolved_variant_config() {
 }
 
 find_target_manifest() {
-    local variant="$1" manifest
-    manifest="bin/targets/${TARGET}/${SUBTARGET}/openwrt-${TARGET}-${SUBTARGET}.manifest"
+    local variant="$1" output_dir manifest candidate
+    local -a manifests=()
+    output_dir="bin/targets/${TARGET}/${SUBTARGET}"
 
-    if [ ! -f "$manifest" ]; then
-        echo "::error::Missing target package manifest for $variant: $manifest" >&2
+    for candidate in "$output_dir"/openwrt-"$TARGET"-"$SUBTARGET"-*.manifest; do
+        [ -f "$candidate" ] && manifests+=("$candidate")
+    done
+
+    if [ "${#manifests[@]}" -eq 0 ]; then
+        echo "::error::Missing target package manifest for $variant: $output_dir/openwrt-$TARGET-$SUBTARGET-*.manifest" >&2
         return 1
     fi
+    if [ "${#manifests[@]}" -ne 1 ]; then
+        echo "::error::Expected one target package manifest for $variant, found ${#manifests[@]}" >&2
+        return 1
+    fi
+    manifest="${manifests[0]}"
     printf '%s\n' "$manifest"
 }
 
@@ -641,7 +651,7 @@ reset_variant_outputs() {
     mkdir -p "$artifact_dir" "$output_dir"
     rm -f "$artifact_dir"/*
     rm -f "$output_dir"/*factory*.ubi "$output_dir"/*sysupgrade*.bin \
-        "$output_dir"/*initramfs*.itb "$output_dir"/openwrt-"$TARGET"-"$SUBTARGET".manifest
+        "$output_dir"/*initramfs*.itb "$output_dir"/openwrt-"$TARGET"-"$SUBTARGET"-*.manifest
 }
 
 build_variants() {
