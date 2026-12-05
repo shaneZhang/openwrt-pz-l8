@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] dns2socks: restore SourceForge source URL
+
+The pinned feed references a GitHub release asset that no longer exists.
+SourceForge still serves the original archive and it matches the existing
+SHA-256 checksum.
+
+---
+ a/dns2socks/Makefile | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/dns2socks/Makefile
++++ b/dns2socks/Makefile
+@@ -9,7 +9,7 @@ PKG_VERSION:=2.1
+ PKG_RELEASE:=2
+ 
+ PKG_SOURCE:=SourceCode.zip
+-PKG_SOURCE_URL:=https://github.com/Openwrt-Passwall/openwrt-passwall-packages/releases/download/dns2socks
++PKG_SOURCE_URL:=https://downloads.sourceforge.net/project/dns2socks
+ PKG_SOURCE_DATE:=2020-02-18
+ PKG_HASH:=406b5003523577d39da66767adfe54f7af9b701374363729386f32f6a3a995f4
+ 

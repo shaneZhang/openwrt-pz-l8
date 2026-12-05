@@ -524,6 +524,15 @@ update_feeds() {
     echo "=== Updating feeds ==="
     configure_feeds
     ./scripts/feeds update -a
+    local feed_patch
+    for feed_patch in "$PROJECT_ROOT"/patches/passwall_packages/*.patch; do
+        [ -f "$feed_patch" ] || continue
+        echo "--- Applying passwall package patch $(basename "$feed_patch") ---"
+        if ! git -C feeds/passwall_packages apply "$feed_patch"; then
+            echo "::error::Passwall package patch $(basename "$feed_patch") failed to apply."
+            return 1
+        fi
+    done
     install_configured_feed_packages
 }
 

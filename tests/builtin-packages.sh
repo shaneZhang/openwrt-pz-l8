@@ -79,6 +79,20 @@ grep -Fq './scripts/feeds install -p passwall_packages' build.sh ||
 		echo 'builtin package test failed: proxy cores are not pinned to the PassWall packages feed' >&2
 		exit 1
 	}
+grep -Fq 'patches/passwall_packages' build.sh ||
+	{
+		echo 'builtin package test failed: PassWall package patches are not applied' >&2
+		exit 1
+	}
+if [ ! -f patches/passwall_packages/001-dns2socks-source-url.patch ]; then
+	echo 'builtin package test failed: dns2socks source URL patch is missing' >&2
+	exit 1
+fi
+grep -Fq 'PKG_SOURCE_URL:=https://downloads.sourceforge.net/project/dns2socks' patches/passwall_packages/001-dns2socks-source-url.patch ||
+	{
+		echo 'builtin package test failed: dns2socks patch does not restore the SourceForge source' >&2
+		exit 1
+	}
 if grep -Fq './scripts/feeds install -a' build.sh; then
 	echo 'builtin package test failed: all feed packages are still installed' >&2
 	exit 1
