@@ -197,6 +197,10 @@ AP 模式内置 `luci-i18n-usteer-zh-cn`；由于没有防火墙、DHCP 和 NAT 
 - CMCC PZ-L8 设备支持
 - ath11k-smallbuffers：针对 256MB 内存设备优化的 WiFi 驱动，减小缓冲区大小以降低内存占用
 
+### 上游无线修复
+
+当前固定的 OpenWrt 基线包含 ath11k 稳定性修复、IPQ5018 内置无线启动修复、Q6 重启修复以及此前 160MHz hostapd 配置修复。基线固定在 `24c13d794c810e14b52bd6e9720a1f512b5e5f23`，确保 PZ-L8 无线补丁在可复现的源码树上套用。
+
 ### 补丁 FM25LS01 支持
 
 后批次的 CMCC PZ-L8（V2 版本）使用了 FMSH FM25LS01 SPI NAND 闪存芯片，替代了早期批次中的 ESMT F50D1G41LB。

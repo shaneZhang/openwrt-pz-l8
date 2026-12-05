@@ -197,6 +197,10 @@ AP mode includes `luci-i18n-usteer-zh-cn`. It has no firewall, DHCP, NAT, or rou
 - CMCC PZ-L8 device support
 - ath11k-smallbuffers: optimized WiFi driver for 256MB RAM devices, reduces buffer sizes to lower memory usage
 
+### Upstream Wireless Fixes
+
+The pinned OpenWrt baseline includes the current ath11k stability backports, the IPQ5018 internal-radio startup fix, the Q6 restart fix, and the earlier 160MHz hostapd configuration fixes. The baseline is pinned to `24c13d794c810e14b52bd6e9720a1f512b5e5f23` so the PZ-L8 WiFi patches are applied against a reproducible tree.
+
 ### Patch FM25LS01 Support
 
 Later batches (V2) of the CMCC PZ-L8 use the FMSH FM25LS01 SPI NAND flash chip instead of the ESMT F50D1G41LB used in earlier batches.  
