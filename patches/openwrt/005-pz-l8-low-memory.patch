@@ -1,0 +1,16 @@
+diff --git a/package/base-files/files/etc/init.d/sysctl b/package/base-files/files/etc/init.d/sysctl
+index 4db56444c7..84011c360f 100755
+--- a/package/base-files/files/etc/init.d/sysctl
++++ b/package/base-files/files/etc/init.d/sysctl
+@@ -7,7 +7,10 @@ apply_defaults() {
+ 	local mem="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+ 	local min_free frag_low_thresh frag_high_thresh
+ 
+-	if [ "$mem" -gt 65536 ]; then # 128M
++	if [ -r /tmp/sysinfo/board_name ] &&
++	   grep -qx 'cmcc,pz-l8' /tmp/sysinfo/board_name; then
++		min_free=8192
++	elif [ "$mem" -gt 65536 ]; then # 128M
+ 		min_free=16384
+ 	elif [ "$mem" -gt 32768 ]; then # 64M
+ 		min_free=8192

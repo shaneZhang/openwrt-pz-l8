@@ -1,0 +1,17 @@
+diff --git a/package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh b/package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh
+--- a/package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh
++++ b/package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh
+@@ -204,7 +204,13 @@ function setup() {
+ 	}
+ 	delete config.hwmode;
+ 
+ 	if (config.band == '5g' &&
+ 	    system("grep -qx 'cmcc,pz-l8' /tmp/sysinfo/board_name") == 0) {
++		if (!config.channel || config.channel == 'auto')
++			config.channel = 36;
++
++		if (!config.htmode)
++			config.htmode = 'HE80';
++
+ 		let requested_htmode = config.htmode;
+ 		switch (config.htmode) {

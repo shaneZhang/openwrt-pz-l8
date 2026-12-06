@@ -9,6 +9,8 @@ fail() {
 }
 
 test -f "$PATCH_FILE" || fail "missing patch: $PATCH_FILE"
+DEFAULT_FILE="patches/openwrt/006-pz-l8-wireless-defaults.patch"
+test -f "$DEFAULT_FILE" || fail "missing patch: $DEFAULT_FILE"
 
 grep -Fq 'cmcc,pz-l8' "$PATCH_FILE" ||
 	fail "guard is not scoped to the PZ-L8 board"
@@ -22,5 +24,11 @@ grep -Fq "case 'sae-compat':" "$PATCH_FILE" ||
 	fail "ucode does not parse sae-compat as transition mode"
 grep -Fq 'sae-mixed*|sae-compat*' "$PATCH_FILE" ||
 	fail "sae-compat is not parsed as WPA2/WPA3 transition mode"
+grep -Fq "config.channel == 'auto'" "$DEFAULT_FILE" ||
+	fail "DFS-free default channel is not configured"
+grep -Fq "config.channel = 36" "$DEFAULT_FILE" ||
+	fail "auto mode does not default to non-DFS channel 36"
+grep -Fq "config.htmode = 'HE80'" "$DEFAULT_FILE" ||
+	fail "empty htmode does not default to HE80"
 
 echo "wireless guard patch checks passed"
