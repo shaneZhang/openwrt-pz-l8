@@ -1,0 +1,83 @@
+--- a/target/linux/ipq/base-files/lib/ipq806x.sh
++++ b/target/linux/ipq/base-files/lib/ipq806x.sh
+@@ -198,7 +198,10 @@
+ 		name="mp-emu"
+ 		;;
+ 	*"AP-MP02.1")
+ 		name="ap-mp02.1"
+ 		;;
++	*"AP-MP02.2")
++		name="ap-mp02.2"
++		;;
+ 	*"AP-MP03.1")
+ 		name="ap-mp03.1"
+--- a/target/linux/ipq/base-files/etc/uci-defaults/network
++++ b/target/linux/ipq/base-files/etc/uci-defaults/network
+@@ -132,5 +132,6 @@
+ ap-cp03-c1|\
+ db-cp02 |\
+ ap-mp02.1 |\
++ap-mp02.2 |\
+ db-mp02.1 |\
+ ap-mp03.3 |\
+--- a/target/linux/ipq/base-files/lib/read_caldata_to_fs.sh
++++ b/target/linux/ipq/base-files/lib/read_caldata_to_fs.sh
+@@ -97,31 +97,15 @@
+                     ln -s ${apdk}/qcn9000/caldata_1.bin /lib/firmware/qcn9000/caldata_1.bin
+             ;;
+-            ap-mp02.1* | db-mp02.1*)
+-                    mkdir -p ${apdk}/IPQ5018
+-                    FILESIZE=131072
+-
+-                    #FTM Daemon compresses the caldata and writes the lzma file in ART Partition
+-                    dd if=${mtdblock} of=${apdk}/virtual_art.bin.lzma
+-                    lzma -fdv --single-stream ${apdk}/virtual_art.bin.lzma || {
+-                    # Create dummy virtual_art.bin file of size 512K
+-                    dd if=/dev/zero of=${apdk}/virtual_art.bin bs=1024 count=512
+-                    }
+-
+-                    dd if=${apdk}/virtual_art.bin of=${apdk}/IPQ5018/caldata.bin bs=1 count=$FILESIZE skip=4096
+-
+-                    mkdir -p ${apdk}/qcn6122
+-                    # Read after 154KB
+-                    dd if=${apdk}/virtual_art.bin of=${apdk}/qcn6122/caldata_1.bin bs=1 count=$FILESIZE skip=157696
+-                    # Read after 304KB
+-                    dd if=${apdk}/virtual_art.bin of=${apdk}/qcn6122/caldata_2.bin bs=1 count=$FILESIZE skip=311296
+-
+-                    ln -s ${apdk}/IPQ5018/caldata.bin /lib/firmware/IPQ5018/caldata.bin
+-                    # To Remove later
+-                    ln -s ${apdk}/qcn6122/caldata_1.bin /lib/firmware/qcn9100/caldata_1.bin
+-                    ln -s ${apdk}/qcn6122/caldata_2.bin /lib/firmware/qcn9100/caldata_2.bin
+-
+-                    ln -s ${apdk}/qcn6122/caldata_1.bin /lib/firmware/qcn6122/caldata_1.bin
+-                    ln -s ${apdk}/qcn6122/caldata_2.bin /lib/firmware/qcn6122/caldata_2.bin
+-            ;;
++            ap-mp02.1|ap-mp02.2)
++                    local cal=caldata_1.bin
++                    [ "$board" = ap-mp02.1 ] || cal=caldata_2.bin
++                    mkdir -p "$apdk/IPQ5018" "$apdk/qcn6122" /lib/firmware/IPQ5018 /lib/firmware/qcn6122 || return 1
++                    dd if="$mtdblock" of="$apdk/IPQ5018/caldata.bin" bs=1024 skip=4 count=128 || return 1
++                    dd if="$mtdblock" of="$apdk/qcn6122/$cal" bs=1024 skip=154 count=128 || return 1
++                    [ "$(wc -c < "$apdk/IPQ5018/caldata.bin")" -eq 131072 ] || return 1
++                    [ "$(wc -c < "$apdk/qcn6122/$cal")" -eq 131072 ] || return 1
++                    ln -sf "$apdk/IPQ5018/caldata.bin" /lib/firmware/IPQ5018/caldata.bin || return 1
++                    ln -sf "$apdk/qcn6122/$cal" "/lib/firmware/qcn6122/$cal"
++            ;;
+             ap-mp03.1)
+                     mkdir -p ${apdk}/IPQ5018
+--- a/target/linux/ipq/image/Makefile
++++ b/target/linux/ipq/image/Makefile
+@@ -177,9 +177,8 @@
+ 	$(eval KIMAGE:="Image.lzma")
+ 	$(eval COMP_TYPE:="lzma")
+-	$(foreach device, $(call FindDeviceTrees, qcom-ipq5018-), \
+-		$(call Image/BuildKernel/$(1),$(device),$(IPQ50XX_KERNEL_LOADADDR));)
+-
+-	$(call Image/BuildKernel/MultiDTBFIT,qcom-ipq50xx-mpxx, \
+-		$(call FindDeviceTrees, qcom-ipq5018-), $(IPQ50XX_KERNEL_LOADADDR))
++	$(CP) $(TOPDIR)/rev02/qcom-ipq5018-mp02.1.dtb $(TOPDIR)/rev02/qcom-ipq5018-mp02.2.dtb $(DTS_DIR)/
++	$(CP) $(TOPDIR)/rev02/wifi_fw.sq $(TOPDIR)/rev02/bt_fw.sq $(KDIR)/
++	$(call Image/BuildKernel/MultiDTBFIT,qcom-ipq50xx-mpxx, \
++		qcom-ipq5018-mp02.2 qcom-ipq5018-mp02.1, $(IPQ50XX_KERNEL_LOADADDR))
+ endef
+ 
