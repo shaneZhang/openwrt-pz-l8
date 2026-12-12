@@ -52,7 +52,12 @@ grep -q 'PACKAGES_FEED_SHA=' "$BUILD_SCRIPT"
 grep -q 'verify_sha256' "$BUILD_SCRIPT"
 grep -Fq 'recursive dependency detected' "$BUILD_SCRIPT"
 grep -q '^PR_21495_BASE_SHA=' "$BUILD_SCRIPT"
-grep -Fq 'git diff "$PR_21495_BASE_SHA" "$PR_21495_SHA"' "$BUILD_SCRIPT"
+grep -Fq 'patches/upstream/21495.patch' "$BUILD_SCRIPT"
+if grep -E 'git fetch .*PR_21495' "$BUILD_SCRIPT"; then
+    echo "CI requires remote PR objects" >&2
+    exit 1
+fi
+git apply --stat "$ROOT/patches/upstream/21495.patch" >/dev/null
 if grep -Fq 'origin/$OPENWRT_BRANCH...$PR_21495_SHA' "$BUILD_SCRIPT"; then
     echo "build derives the pinned PR patch from a moving branch" >&2
     exit 1

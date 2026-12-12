@@ -51,7 +51,6 @@ PR_21495_BASE_SHA="ed2a36afae03b62de7b9a09b2e3eb62c5eae31bb"
 PR_21495_SHA="bb1d6cf5472bf0a5e4ebe5f20bc03011122a5734"
 BDF_COMMIT="f7ad5fee1924efdb5d8b2d1bf95bd3867d22e701"
 OPENWRT_REPO="https://github.com/openwrt/openwrt.git"
-OPENWRT_BRANCH="main"
 OPENWRT_SHA="24c13d794c810e14b52bd6e9720a1f512b5e5f23"
 PACKAGES_FEED_SHA="a9f0e9fae4c33094a51a190ff06f6ea26acfbd92"
 LUCI_FEED_SHA="25b3d5b9908687dceabe7804b4003ce345323ced"
@@ -266,6 +265,16 @@ setup_ccache() {
     fi
 }
 
+retry_network() {
+    local attempt status
+    for attempt in 1 2 3; do
+        if "$@"; then return 0; else status=$?; fi
+        if [ "$attempt" -eq 3 ]; then return "$status"; fi
+        echo "::warning::$1 failed (attempt $attempt/3), retrying" >&2
+        sleep "$((attempt * 10))"
+    done
+}
+
 prepare_openwrt() {
     if [ -n "$OPENWRT_DIR" ]; then
         if [ ! -d "$OPENWRT_DIR/.git" ]; then
@@ -304,8 +313,8 @@ prepare_openwrt() {
             mv openwrt/build_dir/toolchain-* "$CACHE_BACKUP_DIR/build-toolchains/"
         fi
         rm -rf openwrt
-        # Full clone (no --depth) so merge-base works for three-dot PR diff
-        git clone -b "$OPENWRT_BRANCH" "$OPENWRT_REPO" openwrt
+        git init -q openwrt
+        git -C openwrt remote add origin "$OPENWRT_REPO"
         [ -d "$CACHE_BACKUP_DIR/dl" ] && mv "$CACHE_BACKUP_DIR/dl" openwrt/dl
         [ -d "$CACHE_BACKUP_DIR/ccache" ] && mv "$CACHE_BACKUP_DIR/ccache" openwrt/.ccache
         [ -d "$CACHE_BACKUP_DIR/staging-host" ] && mkdir -p openwrt/staging_dir && mv "$CACHE_BACKUP_DIR/staging-host" openwrt/staging_dir/host
@@ -319,8 +328,10 @@ prepare_openwrt() {
 
     # Pin to a specific OpenWrt commit
     echo "=== Pinning OpenWrt to $OPENWRT_SHA ==="
-    git fetch origin "$OPENWRT_SHA"
-    git checkout "$OPENWRT_SHA"
+    if ! git cat-file -e "$OPENWRT_SHA^{commit}" 2>/dev/null; then
+        retry_network git fetch --no-tags --depth=1 origin "$OPENWRT_SHA"
+    fi
+    git checkout --detach "$OPENWRT_SHA"
 
     # Normalize mtime of tools/ and toolchain/ to make find_md5 hashes deterministic.
     # OpenWrt's host-build.mk uses find_md5 (which includes file mtime via
@@ -336,47 +347,10 @@ prepare_openwrt() {
 }
 
 merge_pr_21495() {
-    echo ""
-    echo "=== Applying PR #21495 (ath11k smallbuffers + PZ-L8 WiFi) ==="
-
-    # Fetch both immutable ends of the PR series. Pinning the base avoids
-    # deriving the patch from the moving origin/main branch.
-    git fetch origin "$PR_21495_BASE_SHA" "$PR_21495_SHA" || {
-        echo "::error::Failed to fetch PR range $PR_21495_BASE_SHA..$PR_21495_SHA"
-        exit 1
-    }
-
-    # Extract the exact pinned PR series instead of diffing against origin/main.
-    # A three-dot diff against a moving branch can silently change over time.
-    #
-    # Exclude the ath11k caldata hotplug script from PR apply. PR #21495 adds
-    # cmcc,pz-l8 entries to it but in a "bare" form (caldata_extract only,
-    # no MAC patch). We apply our own caldata patch (patches/openwrt/001-pz-l8-caldata.patch)
-    # afterwards which inserts cmcc,pz-l8 case blocks with full MAC patch.
-    # This decouples our caldata handling from PR's writing style.
-    if ! git diff "$PR_21495_BASE_SHA" "$PR_21495_SHA" \
-            | git apply --3way \
-                --exclude='target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata'; then
-        echo "::warning::git apply encountered conflicts."
-        # Find all .rej files
-        REJ_FILES=$(git ls-files --others --exclude-standard "*.rej" 2>/dev/null)
-        if [ -z "$REJ_FILES" ]; then
-            REJ_FILES=$(find . -name "*.rej" -not -path "./.git/*" 2>/dev/null)
-        fi
-        if [ -n "$REJ_FILES" ]; then
-            echo "::error::PR apply conflicts detected:$REJ_FILES"
-            echo "Please check if OPENWRT_SHA or PR_21495_SHA needs updating."
-            exit 1
-        fi
-        # No .rej files - check if there are actual changes
-        if ! git diff --quiet; then
-            echo "::error::Conflict detected but no .rej files. Manual intervention needed."
-            exit 1
-        fi
-        echo "No actual changes detected, continuing."
-    fi
-
-    echo "=== PR #21495 patches applied ==="
+    local patch="$PROJECT_ROOT/patches/upstream/21495.patch"
+    echo "=== Applying local PR #21495 ($PR_21495_BASE_SHA..$PR_21495_SHA) ==="
+    verify_sha256 "$patch" 05a0ae60dca6e54450a7046004d8e4639aa39be5545c6a55c422af9273d5d15c || return 1
+    git apply --index "$patch"
 }
 
 apply_openwrt_patches() {
@@ -519,11 +493,37 @@ install_configured_feed_packages() {
     fi
 }
 
+checkout_pinned_feeds() {
+    local kind name spec dir url sha
+    while read -r kind name spec; do
+        url=${spec%^*}
+        sha=${spec##*^}
+        if [[ "$kind" != src-git || ! "$sha" =~ ^[0-9a-f]{40}$ || "$url" = "$spec" ]]; then
+            echo "::error::Invalid pinned feed: $name" >&2
+            return 1
+        fi
+        dir="feeds/$name"
+        if [ ! -d "$dir/.git" ]; then
+            git init -q "$dir" || return 1
+            git -C "$dir" remote add origin "$url" || return 1
+        fi
+        if ! git -C "$dir" cat-file -e "$sha^{commit}" 2>/dev/null; then
+            retry_network git -C "$dir" fetch --no-tags --depth=1 "$url" "$sha" </dev/null || return 1
+        fi
+        git -C "$dir" checkout -q --detach "$sha" || return 1
+        if [ "$(git -C "$dir" rev-parse HEAD)" != "$sha" ]; then
+            echo "::error::Unexpected revision for $name" >&2
+            return 1
+        fi
+    done < feeds.conf
+}
+
 update_feeds() {
     echo ""
     echo "=== Updating feeds ==="
     configure_feeds
-    ./scripts/feeds update -a
+    checkout_pinned_feeds
+    ./scripts/feeds update -a -i
     local feed_patch
     for feed_patch in "$PROJECT_ROOT"/patches/passwall_packages/*.patch; do
         [ -f "$feed_patch" ] || continue

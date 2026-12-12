@@ -133,6 +133,7 @@ jobs:
             bash -n "$script"
           done
           bash tests/ci-workflow-audit.sh
+          bash tests/pinned-feeds.sh
           bash tests/build-artifacts.sh
           bash tests/wireless-guard.sh
           bash tests/builtin-packages.sh
@@ -201,6 +202,8 @@ jobs:
           echo "artifact-id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
 
       - name: Download and re-upload artifact
+        id: restore
+        continue-on-error: true
         if: steps.search.outputs.found == 'true'
         env:
           API_URL: ${{ github.api_url }}
@@ -209,7 +212,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           echo "Downloading artifact $ARTIFACT_ID..."
-          curl -sfL -H "Authorization: Bearer $GH_TOKEN" \
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 180 -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "$API_URL/repos/$REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
             -o artifacts.zip
@@ -217,7 +220,7 @@ jobs:
           rm artifacts.zip
 
       - name: Upload artifact (cache hit)
-        if: steps.search.outputs.found == 'true'
+        if: steps.restore.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: firmware-${{ steps.sig.outputs.key }}
@@ -227,7 +230,7 @@ jobs:
         if: steps.gate.outputs.skip != 'true'
         id: decide
         run: |
-          if [ "${{ steps.search.outputs.found }}" = 'true' ]; then
+          if [ "${{ steps.restore.outcome }}" = 'success' ]; then
             echo "skip-build=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Artifact hit (firmware-${{ steps.sig.outputs.key }}). Build will be skipped."
           else
@@ -238,7 +241,7 @@ jobs:
         if: steps.gate.outputs.skip != 'true'
         run: |
           echo "**Artifact key**: \`firmware-${{ steps.sig.outputs.key }}\`" >> "$GITHUB_STEP_SUMMARY"
-          if [ "${{ steps.search.outputs.found }}" = 'true' ]; then
+          if [ "${{ steps.restore.outcome }}" = 'success' ]; then
             echo "**Status**: Artifact hit - build skipped" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "**Status**: No existing artifact - build required" >> "$GITHUB_STEP_SUMMARY"
@@ -275,8 +278,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get -o Acquire::Retries=4 update
+          sudo apt-get -o Acquire::Retries=4 install -y \
             build-essential clang flex bison g++ gawk \
             gcc-multilib g++-multilib gettext git \
             libncurses-dev libssl-dev python3-distutils \
@@ -290,7 +293,7 @@ jobs:
         # Host tools depend on OpenWrt core; downloads also depend on pinned feeds.
         run: |
           SHA=$(grep '^OPENWRT_SHA=' "$GITHUB_WORKSPACE/build.sh" | cut -d'"' -f2)
-          DEPS_KEY=$(grep -E '^(OPENWRT_SHA|[A-Z]+_FEED_SHA)=' "$GITHUB_WORKSPACE/build.sh" | sha256sum | cut -d' ' -f1)
+          DEPS_KEY=$(grep -E '^(OPENWRT_SHA|[A-Z_]+_FEED_SHA)=' "$GITHUB_WORKSPACE/build.sh" | sha256sum | cut -d' ' -f1)
           TOOLCHAIN_CONFIG_KEY=$(grep -hE '^(CONFIG_TARGET_|CONFIG_GCC_|CONFIG_BINUTILS_|CONFIG_USE_(MUSL|GLIBC)|CONFIG_LIBC|CONFIG_EXTERNAL_TOOLCHAIN)' variants/*/build.config | LC_ALL=C sort -u | sha256sum | cut -d' ' -f1)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "deps-key=$DEPS_KEY" >> "$GITHUB_OUTPUT"
@@ -371,6 +374,15 @@ jobs:
             echo "::error title=OpenWrt build failure tail::$failure_tail"
           fi
           exit "$build_status"
+
+      - name: Preserve build failure log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-log-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/openwrt-build.log
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Build summary
         run: |
