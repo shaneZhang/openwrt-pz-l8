@@ -25,9 +25,13 @@ grep -Fq "case 'sae-compat':" "$PATCH_FILE" ||
 grep -Fq 'sae-mixed*|sae-compat*' "$PATCH_FILE" ||
 	fail "sae-compat is not parsed as WPA2/WPA3 transition mode"
 grep -Fq "config.channel == 'auto'" "$DEFAULT_FILE" ||
-	fail "DFS-free default channel is not configured"
+	fail "automatic channel selection is not handled"
+grep -Fq "config.acs_exclude_dfs ??= true" "$DEFAULT_FILE" ||
+	fail "automatic selection should exclude DFS by default"
+grep -Fq "else if (!config.channel)" "$DEFAULT_FILE" ||
+	fail "only a missing channel should default to 36"
 grep -Fq "config.channel = 36" "$DEFAULT_FILE" ||
-	fail "auto mode does not default to non-DFS channel 36"
+	fail "missing channel does not default to non-DFS channel 36"
 grep -Fq "config.htmode = 'HE80'" "$DEFAULT_FILE" ||
 	fail "empty htmode does not default to HE80"
 

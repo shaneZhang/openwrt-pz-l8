@@ -239,6 +239,7 @@ Although this patch does not comply with the chip specifications, it has no nega
 The firmware adds device-level safeguards in the wireless backend so known-bad combinations cannot take WiFi down when written through LuCI, SSH, RPC, or restored configurations:
 
 - Parse `sae-compat` as WPA2/WPA3 transition mode so hostapd receives the configured passphrase.
+- On 5 GHz, explicit `auto` or `0` enables hostapd channel selection. DFS channels are excluded by default. Explicit DFS preferences and channel lists are preserved. A missing channel defaults to 36 and a missing mode to HE80. To enable automatic selection on an existing fixed-channel setup, select Auto in LuCI.
 - On the PZ-L8 5GHz radio, log a warning and fall back from `VHT160`, `HE160`, or `EHT160` to the matching 80MHz mode. The current QCN6122 firmware cannot reliably complete automatic channel selection or DFS setup as a 160MHz AP.
 
 The guard runs in netifd's configuration parser and therefore does not depend on a particular management interface.

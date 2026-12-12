@@ -1,13 +1,15 @@
 diff --git a/package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh b/package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh
 --- a/package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh
 +++ b/package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh
-@@ -204,7 +204,13 @@ function setup() {
+@@ -204,7 +204,15 @@ function setup() {
  	}
  	delete config.hwmode;
  
  	if (config.band == '5g' &&
  	    system("grep -qx 'cmcc,pz-l8' /tmp/sysinfo/board_name") == 0) {
-+		if (!config.channel || config.channel == 'auto')
++		if (config.channel == 'auto' || config.channel == '0')
++			config.acs_exclude_dfs ??= true;
++		else if (!config.channel)
 +			config.channel = 36;
 +
 +		if (!config.htmode)

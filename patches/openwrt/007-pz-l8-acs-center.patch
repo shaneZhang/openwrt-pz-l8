@@ -1,0 +1,11 @@
+--- a/package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/hostapd.uc
++++ b/package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/hostapd.uc
+@@ -229,7 +229,7 @@ function device_htmode_append(config) {
+ 	case 'HE80':
+ 	case 'EHT80':
+ 		let delta = [ -6, 6, 2, -2 ];
+-		config.vht_oper_centr_freq_seg0_idx = config.channel + delta[((config.channel / 4) + config.channel_offset) % 4];
++		config.vht_oper_centr_freq_seg0_idx = config.channel ? config.channel + delta[((config.channel / 4) + config.channel_offset) % 4] : 0;
+ 		config.vht_oper_chwidth = 1;
+ 		break;
+ 
